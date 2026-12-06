@@ -363,3 +363,19 @@
   align-items: center;
   gap: 4px;
 }
+
+/* Classroom Responsive 16:9 Stage */
+.kairo-player-stage {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  position: relative;
+  margin-inline: auto;
+}
+
+@media (min-width: 1024px) {
+  .kairo-player-stage {
+    /* Maintain 16:9 while respecting ~960px max-width, ~480px max-height, and desktop viewport height */
+    --kairo-player-max-h: clamp(250px, calc(100dvh - 465px), 480px);
+    width: min(100%, 960px, calc(var(--kairo-player-max-h) * 16 / 9));
+  }
+}
