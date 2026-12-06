@@ -21,29 +21,21 @@ function sortSyllabusRows(rows) {
 }
 
 async function loadAllSyllabusRows() {
-  let userId = null;
   if (supabase) {
     try {
       const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      userId = session?.user?.id || null;
-
-      let query = supabase
-        .from('syllabus')
-        .select('id, subject, module_name, topic, is_learned, is_revised, scheduled_date, video_id, sort_order');
-      if (userId) query = query.eq('user_id', userId);
-
-      let { data, error } = await query;
-      if (error) {
-        let fallback = supabase.from('syllabus').select('*');
-        if (userId) fallback = fallback.eq('user_id', userId);
-        const fbRes = await fallback;
-        data = fbRes.data;
-        error = fbRes.error;
-      }
-      if (!error && Array.isArray(data) && data.length > 0) {
-        return data;
+        data: { user },
+        error: userError,
+      } = await supabase.auth.getUser();
+      if (!userError && user?.id) {
+        const { data, error } = await supabase
+          .from('syllabus')
+          .select('*')
+          .eq('user_id', user.id)
+          .order('sort_order', { ascending: true });
+        if (!error && Array.isArray(data)) {
+          return data;
+        }
       }
     } catch (err) {
       console.warn('ChatDesk Supabase syllabus read warning:', err);

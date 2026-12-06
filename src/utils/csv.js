@@ -100,6 +100,17 @@ export function parseCsvBoolean(value) {
   return normalized === 'true' || normalized === '1' || normalized === 'yes' || normalized === 'y';
 }
 
+export function generateUuid() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (ch) => {
+    const r = (Math.random() * 16) | 0;
+    const v = ch === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
+
 function normalizeHeaderName(cell) {
   return String(cell ?? '')
     .trim()
@@ -177,7 +188,7 @@ export function parseSyllabusCsvRecords(text, { userId = null, startingOrder = 1
     const videoId = videoIdIdx !== -1 ? normalizeNullableCsvString(cols[videoIdIdx]) : null;
 
     records.push({
-      id: `syl-${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
+      id: generateUuid(),
       user_id: userId || null,
       subject: rawSubject.trim().toUpperCase(),
       module_name: rawModule.trim(),

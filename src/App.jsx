@@ -191,35 +191,27 @@ export default function App() {
     try {
       if (supabase) {
         const {
-          data: { session },
-        } = await supabase.auth.getSession();
-        const userId = session?.user?.id || null;
+          data: { user: authUser },
+          error: userError,
+        } = await supabase.auth.getUser();
 
-        let query = supabase
-          .from('syllabus')
-          .select('*')
-          .order('sort_order', { ascending: true });
-        if (userId) query = query.eq('user_id', userId);
-
-        let { data, error } = await query;
-        if (error) {
-          let fallbackQuery = supabase
+        if (!userError && authUser?.id) {
+          const { data, error } = await supabase
             .from('syllabus')
             .select('*')
-            .order('subject', { ascending: true })
-            .order('module_name', { ascending: true });
-          if (userId) fallbackQuery = fallbackQuery.eq('user_id', userId);
-          const fallbackRes = await fallbackQuery;
-          data = fallbackRes.data;
-          error = fallbackRes.error;
-        }
+            .eq('user_id', authUser.id)
+            .order('sort_order', { ascending: true });
 
-        if (!error && Array.isArray(data) && data.length > 0) {
-          setSyllabusItems(data);
-          try {
-            localStorage.setItem('retrocal_syllabus_v1', JSON.stringify(data));
-          } catch {}
-          return;
+          if (!error && Array.isArray(data)) {
+            setSyllabusItems(data);
+            try {
+              localStorage.setItem('retrocal_syllabus_v1', JSON.stringify(data));
+            } catch {}
+            return;
+          }
+          if (error) {
+            console.warn('Supabase syllabus load error:', error.message);
+          }
         }
       }
 
@@ -228,8 +220,10 @@ export default function App() {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
           setSyllabusItems(parsed);
+          return;
         }
       }
+      setSyllabusItems(INITIAL_SYLLABUS);
     } catch (err) {
       console.warn('App syllabus load error:', err);
     }
@@ -262,7 +256,12 @@ export default function App() {
 
     let authSubscription = null;
     if (supabase) {
-      const { data } = supabase.auth.onAuthStateChange(() => {
+      const { data } = supabase.auth.onAuthStateChange((event) => {
+        if (event === 'SIGNED_OUT') {
+          try {
+            localStorage.removeItem('retrocal_syllabus_v1');
+          } catch {}
+        }
         loadSyllabusData();
       });
       authSubscription = data?.subscription || null;

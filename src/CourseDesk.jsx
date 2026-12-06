@@ -189,37 +189,25 @@ export default function CourseDesk({
         setIsLoading(true);
       }
       try {
-        let userId = null;
         if (supabase) {
           const {
-            data: { session },
-          } = await supabase.auth.getSession();
-          userId = session?.user?.id || null;
+            data: { user },
+            error: userError,
+          } = await supabase.auth.getUser();
 
-          let query = supabase
-            .from('syllabus')
-            .select('*')
-            .order('sort_order', { ascending: true });
-          if (userId) query = query.eq('user_id', userId);
-
-          let { data, error } = await query;
-          if (error) {
-            let fallbackQuery = supabase
+          if (!userError && user?.id) {
+            const { data, error } = await supabase
               .from('syllabus')
               .select('*')
-              .order('subject', { ascending: true })
-              .order('module_name', { ascending: true });
-            if (userId) fallbackQuery = fallbackQuery.eq('user_id', userId);
-            const fallbackRes = await fallbackQuery;
-            data = fallbackRes.data;
-            error = fallbackRes.error;
-          }
+              .eq('user_id', user.id)
+              .order('sort_order', { ascending: true });
 
-          if (!error && Array.isArray(data) && data.length > 0) {
-            if (!isMounted) return;
-            updateSyllabusItems(data);
-            setIsLoading(false);
-            return;
+            if (!error && Array.isArray(data)) {
+              if (!isMounted) return;
+              updateSyllabusItems(data);
+              setIsLoading(false);
+              return;
+            }
           }
         }
 
@@ -253,8 +241,17 @@ export default function CourseDesk({
 
     loadSyllabus();
 
+    let authSubscription = null;
+    if (supabase) {
+      const { data } = supabase.auth.onAuthStateChange(() => {
+        loadSyllabus();
+      });
+      authSubscription = data?.subscription || null;
+    }
+
     return () => {
       isMounted = false;
+      authSubscription?.unsubscribe();
     };
   }, []);
 
