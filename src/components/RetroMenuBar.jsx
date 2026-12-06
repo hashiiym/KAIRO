@@ -65,6 +65,8 @@ export default function RetroMenuBar({
   const [dataMenuExpanded, setDataMenuExpanded] = useState(false);
   const [sessionUser, setSessionUser] = useState(null);
   const menuContainerRef = useRef(null);
+  const logoClickCountRef = useRef(0);
+  const logoClickTimerRef = useRef(null);
 
   const isFileOpen = activeMenu === 'file';
   const isViewOpen = activeMenu === 'view';
@@ -181,6 +183,33 @@ export default function RetroMenuBar({
 
   const closeMenus = () => setActiveMenu(null);
 
+  useEffect(() => {
+    return () => {
+      if (logoClickTimerRef.current) clearTimeout(logoClickTimerRef.current);
+    };
+  }, []);
+
+  const handleLogoClick = () => {
+    sound.playClick();
+    closeMenus();
+
+    logoClickCountRef.current += 1;
+    if (logoClickTimerRef.current) {
+      clearTimeout(logoClickTimerRef.current);
+    }
+
+    if (logoClickCountRef.current >= 3) {
+      onOpenHelp?.();
+    } else {
+      onSelectDeskTab?.('workspace');
+    }
+
+    logoClickTimerRef.current = setTimeout(() => {
+      logoClickCountRef.current = 0;
+      logoClickTimerRef.current = null;
+    }, 900);
+  };
+
   const isNapRunning = Boolean(napStatus?.isActive || napStatus?.isRinging);
 
   return (
@@ -193,12 +222,9 @@ export default function RetroMenuBar({
         <div className="flex items-center gap-1 md:gap-2.5 min-w-0">
           <button
             type="button"
-            onClick={() => {
-              sound.playClick();
-              onOpenHelp?.();
-            }}
+            onClick={handleLogoClick}
             className="flex items-center gap-1.5 md:gap-2 pr-0.5 md:pr-1 py-0.5 min-h-[40px] md:min-h-0 rounded-[var(--kairo-radius)] hover:opacity-90 cursor-pointer shrink-0"
-            title="About KAIRO — Own your time."
+            title="Go to Workspace (click 3× for About KAIRO)"
           >
             <span className="md:hidden">
               <KairoLogo size={24} />
