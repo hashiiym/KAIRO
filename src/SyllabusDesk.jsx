@@ -196,6 +196,7 @@ export default function SyllabusDesk({ isOpen, onClose }) {
     setSyllabusItems(updatedList);
     try {
       localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(updatedList));
+      window.dispatchEvent(new CustomEvent('retrocal_syllabus_updated', { detail: updatedList }));
     } catch (e) {
       console.warn('Storage save error:', e);
     }

@@ -10,10 +10,11 @@ import ApiGuideModal from './components/ApiGuideModal';
 import RetroAlertModal from './components/RetroAlertModal';
 import HelpModal from './components/HelpModal';
 import RetroPomodoro from './RetroPomodoro';
-import SyllabusDesk from './SyllabusDesk';
+import SyllabusDesk, { INITIAL_SYLLABUS } from './SyllabusDesk';
 import ChatDesk from './ChatDesk';
 import PowerNapOverlay from './PowerNapOverlay';
-import { storage } from './utils/storage';
+import CourseDesk from './CourseDesk';
+import { storage, supabase } from './utils/storage';
 import { notifications } from './utils/notifications';
 import { googleCalendar } from './utils/googleCalendar';
 import { sound } from './utils/audio';
@@ -53,6 +54,69 @@ export default function App() {
   // Power Nap countdown alarm overlay state
   const [isNapOpen, setIsNapOpen] = useState(false);
 
+  // Shared Syllabus & Classroom state (connects CourseDesk <-> CalendarDesk)
+  const [syllabusItems, setSyllabusItems] = useState(() => {
+    try {
+      const saved = localStorage.getItem('retrocal_syllabus_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {}
+    return INITIAL_SYLLABUS;
+  });
+  const [classroomTarget, setClassroomTarget] = useState(null);
+
+  const loadSyllabusData = async () => {
+    try {
+      if (supabase) {
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
+        const userId = session?.user?.id || null;
+
+        let query = supabase
+          .from('syllabus')
+          .select('*')
+          .order('sort_order', { ascending: true });
+        if (userId) query = query.eq('user_id', userId);
+
+        let { data, error } = await query;
+
+        if (error) {
+          let fallbackQuery = supabase
+            .from('syllabus')
+            .select('*')
+            .order('subject', { ascending: true })
+            .order('module_name', { ascending: true });
+          if (userId) fallbackQuery = fallbackQuery.eq('user_id', userId);
+          const fallbackRes = await fallbackQuery;
+          data = fallbackRes.data;
+          error = fallbackRes.error;
+        }
+
+        if (!error && Array.isArray(data) && data.length > 0) {
+          setSyllabusItems(data);
+          try {
+            localStorage.setItem('retrocal_syllabus_v1', JSON.stringify(data));
+          } catch {}
+          return;
+        }
+      }
+
+      const saved = localStorage.getItem('retrocal_syllabus_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setSyllabusItems(parsed);
+          return;
+        }
+      }
+    } catch (err) {
+      console.warn('App syllabus load error:', err);
+    }
+  };
+
   // Initialize storage listeners & real-time sync
   useEffect(() => {
     const unsubTasks = storage.subscribe((updatedTasks) => {
@@ -70,13 +134,51 @@ export default function App() {
     // Start background task reminder checker
     notifications.startTaskReminderCheck(() => storage.getTasks());
 
+    // Load syllabus data & subscribe to updates
+    loadSyllabusData();
+    const handleSyllabusUpdated = (e) => {
+      if (Array.isArray(e?.detail)) {
+        setSyllabusItems(e.detail);
+      } else {
+        loadSyllabusData();
+      }
+    };
+    window.addEventListener('retrocal_syllabus_updated', handleSyllabusUpdated);
+
+    let authSubscription = null;
+    if (supabase) {
+      const { data } = supabase.auth.onAuthStateChange(() => {
+        loadSyllabusData();
+      });
+      authSubscription = data?.subscription || null;
+    }
+
     return () => {
       unsubTasks();
       unsubGCal();
       unsubAlerts();
       notifications.stopTaskReminderCheck();
+      window.removeEventListener('retrocal_syllabus_updated', handleSyllabusUpdated);
+      authSubscription?.unsubscribe();
     };
   }, []);
+
+  const handleSyllabusChange = (nextItems) => {
+    setSyllabusItems(nextItems);
+    try {
+      localStorage.setItem('retrocal_syllabus_v1', JSON.stringify(nextItems));
+    } catch {}
+  };
+
+  const handleOpenClassroomTopic = (syllabusItem) => {
+    if (!syllabusItem) return;
+    setClassroomTarget({
+      subject: syllabusItem.subject,
+      topicId: syllabusItem.id,
+      nonce: Date.now(),
+    });
+    setActiveDeskTab('classroom');
+  };
 
   // Request browser push notification
   const handleRequestNotification = async () => {
@@ -180,8 +282,8 @@ export default function App() {
             </p>
           </div>
 
-          {/* Desktop Layout Toggles: Dual Split, Tasks Only, Calendar Only */}
-          <div className="flex items-center gap-1 w-full sm:w-auto">
+          {/* Desktop Layout Toggles: Dual Split, Tasks Only, Calendar Only, Classroom */}
+          <div className="flex flex-wrap items-center gap-1 w-full sm:w-auto">
             <button
               onClick={() => { sound.playClick(); setActiveDeskTab('dual'); }}
               className={`px-2 py-1 text-[11px] font-pixel border border-black flex-1 sm:flex-none ${activeDeskTab === 'dual' ? 'bg-black text-white' : 'bg-white hover:bg-neutral-100'}`}
@@ -202,6 +304,17 @@ export default function App() {
               title="Visual Calendar focus"
             >
               CALENDAR
+            </button>
+            <button
+              onClick={() => {
+                sound.playClick();
+                setClassroomTarget(null);
+                setActiveDeskTab('classroom');
+              }}
+              className={`px-2 py-1 text-[11px] font-pixel border border-black flex-1 sm:flex-none ${activeDeskTab === 'classroom' ? 'bg-black text-white font-bold' : 'bg-white hover:bg-black hover:text-white'}`}
+              title="YouTube Classroom Course Player"
+            >
+              [ CLASSROOM ]
             </button>
             <div className="h-4 border-l border-black mx-0.5 hidden sm:inline-block"></div>
             <button
@@ -239,6 +352,18 @@ export default function App() {
 
         {/* Windows Container */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+
+          {/* WINDOW 0: COURSE PLAYER / YOUTUBE CLASSROOM (Full width 12 cols) */}
+          {activeDeskTab === 'classroom' && (
+            <div className="lg:col-span-12">
+              <CourseDesk
+                onClose={() => setActiveDeskTab('dual')}
+                syllabusItems={syllabusItems}
+                onSyllabusChange={handleSyllabusChange}
+                targetTopic={classroomTarget}
+              />
+            </div>
+          )}
           
           {/* WINDOW 1: TO-DO TASK MANAGEMENT (Width: 5 cols in dual or 12 in tasks-only) */}
           {(activeDeskTab === 'dual' || activeDeskTab === 'tasks') && (
@@ -298,6 +423,8 @@ export default function App() {
                 <CalendarDesk
                   tasks={tasks}
                   googleEvents={googleEvents}
+                  syllabusItems={syllabusItems}
+                  onOpenClassroomTopic={handleOpenClassroomTopic}
                   activeView={activeCalendarView}
                   setActiveView={setActiveCalendarView}
                   selectedDate={selectedDate}

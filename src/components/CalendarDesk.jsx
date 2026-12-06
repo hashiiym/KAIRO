@@ -20,6 +20,8 @@ export const PRIORITY_WEIGHTS = {
 export default function CalendarDesk({
   tasks,
   googleEvents = [],
+  syllabusItems = [],
+  onOpenClassroomTopic,
   activeView,
   setActiveView,
   selectedDate,
@@ -91,28 +93,43 @@ export default function CalendarDesk({
     onSelectDate(dateStr);
   };
 
-  // Combine tasks & Google Events for a specific date string
-  // Sort that day's tasks by priority descending (HIGH > MEDIUM > LOW, using { HIGH: 3, MEDIUM: 2, LOW: 1 }) then time ascending
+  // Combine tasks, scheduled syllabus classes & Google Events for a specific date string
+  // Prioritize HIGH tasks and [CLASS] items visually above MEDIUM/LOW priority tasks
   const getItemsForDate = (dateStr) => {
     const dayTasks = tasks
       .filter(t => t.date === dateStr)
-      .map(t => ({ ...t, isTask: true }))
-      .sort((a, b) => {
-        // 1. Primary Sort: Priority descending (HIGH > MEDIUM > LOW)
-        const weightA = PRIORITY_WEIGHTS[(a.priority || '').toUpperCase()] || 0;
-        const weightB = PRIORITY_WEIGHTS[(b.priority || '').toUpperCase()] || 0;
-        if (weightA !== weightB) {
-          return weightB - weightA;
-        }
+      .map(t => ({
+        ...t,
+        isTask: true,
+        sortWeight: PRIORITY_WEIGHTS[(t.priority || '').toUpperCase()] || 0,
+      }));
 
-        // 2. Secondary Sort: Time ascending when priorities match
-        const timeA = a.time || '00:00';
-        const timeB = b.time || '00:00';
-        return timeA.localeCompare(timeB);
-      });
+    const dayClasses = syllabusItems
+      .filter(s => s.scheduled_date && String(s.scheduled_date).slice(0, 10) === dateStr)
+      .map(s => ({
+        ...s,
+        isClass: true,
+        title: s.topic,
+        sortWeight: 2.5,
+      }));
+
+    const sortedCombined = [...dayTasks, ...dayClasses].sort((a, b) => {
+      if (a.sortWeight !== b.sortWeight) {
+        return b.sortWeight - a.sortWeight;
+      }
+      if (a.isClass && b.isClass) {
+        const ordA = typeof a.sort_order === 'number' ? a.sort_order : Number.MAX_SAFE_INTEGER;
+        const ordB = typeof b.sort_order === 'number' ? b.sort_order : Number.MAX_SAFE_INTEGER;
+        if (ordA !== ordB) return ordA - ordB;
+        return (a.topic || '').localeCompare(b.topic || '');
+      }
+      const timeA = a.time || '00:00';
+      const timeB = b.time || '00:00';
+      return timeA.localeCompare(timeB);
+    });
 
     const dayGCal = googleEvents.filter(e => e.date === dateStr).map(e => ({ ...e, isGCal: true }));
-    return [...dayTasks, ...dayGCal];
+    return [...sortedCombined, ...dayGCal];
   };
 
   // Header Title based on view
@@ -248,6 +265,7 @@ export default function CalendarDesk({
               const isToday = isSameDay(day, new Date());
               const items = getItemsForDate(dateStr);
               const taskCount = items.filter(i => i.isTask).length;
+              const classCount = items.filter(i => i.isClass).length;
               const gcalCount = items.filter(i => i.isGCal).length;
 
               return (
@@ -270,6 +288,11 @@ export default function CalendarDesk({
 
                     {/* Dot indicators */}
                     <div className="flex items-center gap-0.5">
+                      {classCount > 0 && (
+                        <span className="text-[9px] font-pixel border border-black bg-white text-black px-1 leading-tight" title={`${classCount} scheduled classes`}>
+                          {classCount}C
+                        </span>
+                      )}
                       {taskCount > 0 && (
                         <span className="text-[9px] font-pixel bg-black text-white px-1 leading-tight" title={`${taskCount} tasks`}>
                           {taskCount}T
@@ -286,6 +309,29 @@ export default function CalendarDesk({
                   {/* Preview Items */}
                   <div className="space-y-0.5 mt-1 overflow-hidden flex-1">
                     {items.slice(0, 2).map((item, i) => {
+                      if (item.isClass) {
+                        return (
+                          <button
+                            key={item.id || i}
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              sound.playClick();
+                              onOpenClassroomTopic?.(item);
+                            }}
+                            className={`w-full text-left text-[9px] sm:text-[10px] truncate px-1 border border-black font-mono leading-tight cursor-pointer transition-none ${
+                              item.is_learned
+                                ? 'bg-neutral-100 text-neutral-500 line-through hover:bg-black hover:text-white'
+                                : 'bg-white text-black font-bold hover:bg-black hover:text-white shadow-[1px_1px_0px_#000]'
+                            }`}
+                            title={`[CLASS] ${item.subject}: ${item.topic} (Click to open Classroom)`}
+                          >
+                            <span className="bg-black text-white px-0.5 mr-1 font-pixel text-[8px]">[CLASS]</span>
+                            <span>{item.topic}</span>
+                          </button>
+                        );
+                      }
+
                       const isHighPriority = (item.priority || '').toUpperCase() === 'HIGH';
 
                       return (
@@ -361,7 +407,45 @@ export default function CalendarDesk({
                         Empty
                       </div>
                     ) : (
-                      items.map((item, i) => (
+                      items.map((item, i) => {
+                        if (item.isClass) {
+                          return (
+                            <div
+                              key={item.id || i}
+                              onClick={() => {
+                                sound.playClick();
+                                onOpenClassroomTopic?.(item);
+                              }}
+                              className={`p-1.5 border-2 border-black text-xs font-mono shadow-[1px_1px_0px_#000] cursor-pointer hover:bg-black hover:text-white group transition-none ${
+                                item.is_learned ? 'bg-neutral-100 opacity-75' : 'bg-white'
+                              }`}
+                              title={`Open ${item.subject} → ${item.topic} in Classroom`}
+                            >
+                              <div className="flex items-center justify-between gap-1 mb-0.5">
+                                <span className="text-[9px] font-pixel bg-black text-white px-1 group-hover:bg-white group-hover:text-black">
+                                  [CLASS]
+                                </span>
+                                {item.is_learned && (
+                                  <span className="text-[9px] font-pixel border border-current px-1">
+                                    [LRN]
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[9px] font-bold opacity-75 truncate">
+                                {item.subject}
+                              </div>
+                              <div
+                                className={`font-bold text-[11px] leading-tight break-words ${
+                                  item.is_learned ? 'line-through' : ''
+                                }`}
+                              >
+                                {item.topic}
+                              </div>
+                            </div>
+                          );
+                        }
+
+                        return (
                         <div
                           key={i}
                           className={`p-1.5 border border-black text-xs font-mono shadow-[1px_1px_0px_#000] ${
@@ -406,7 +490,8 @@ export default function CalendarDesk({
                             </div>
                           )}
                         </div>
-                      ))
+                        );
+                      })
                     )}
                   </div>
 
@@ -447,6 +532,53 @@ export default function CalendarDesk({
               <span>SCHEDULE TASK</span>
             </button>
           </div>
+
+          {/* Scheduled [CLASS] Study Topics for this Day */}
+          {(() => {
+            const dayClasses = getItemsForDate(format(selectedDayObj, 'yyyy-MM-dd')).filter(
+              (item) => item.isClass
+            );
+            if (dayClasses.length === 0) return null;
+            return (
+              <div className="border-b-2 border-black bg-neutral-50 p-2.5 space-y-1.5">
+                <div className="font-pixel text-[10px] font-bold">
+                  SCHEDULED STUDY TOPICS ({dayClasses.length})
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {dayClasses.map((clsItem, idx) => (
+                    <button
+                      key={clsItem.id || idx}
+                      type="button"
+                      onClick={() => {
+                        sound.playClick();
+                        onOpenClassroomTopic?.(clsItem);
+                      }}
+                      className="text-left p-2 border-2 border-black bg-white hover:bg-black hover:text-white shadow-[2px_2px_0px_#000] cursor-pointer flex items-center justify-between gap-2 group transition-none"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 mb-0.5">
+                          <span className="font-pixel text-[9px] bg-black text-white px-1 group-hover:bg-white group-hover:text-black">
+                            [CLASS]
+                          </span>
+                          <span className="text-[10px] font-bold opacity-75 truncate">
+                            {clsItem.subject}
+                          </span>
+                        </div>
+                        <div
+                          className={`text-xs font-bold truncate ${
+                            clsItem.is_learned ? 'line-through opacity-60' : ''
+                          }`}
+                        >
+                          {clsItem.topic}
+                        </div>
+                      </div>
+                      <span className="font-pixel text-[9px] shrink-0">OPEN →</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
 
           {/* Hourly Timeline */}
           <div className="divide-y divide-black max-h-[500px] overflow-y-auto">
@@ -556,6 +688,10 @@ export default function CalendarDesk({
           <div className="flex items-center gap-1.5">
             <span className="w-3 h-3 border border-black bg-neutral-300 inline-block"></span>
             <span>Google Calendar Sync Event</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span className="px-1 bg-black text-white font-pixel text-[8px]">[CLASS]</span>
+            <span>Scheduled Study Topic</span>
           </div>
           <div className="flex items-center gap-1.5">
             <span className="w-3 h-3 bg-black inline-block"></span>
