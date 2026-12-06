@@ -1,116 +1,64 @@
-# RetroCal Task Manager (v1.0)
+# KAIRO (V2.0) — Own your time.
 
-A minimalist, retro-styled web workstation combining daily task management with a multi-view calendar (Day/Week/Month), academic syllabus & revision tracker, draggable Pomodoro flip clock, and an integrated **AI Task Manager Terminal powered by Groq Function Calling**. Built with a strict monochrome black-and-white aesthetic inspired by classic Macintosh System 6/7 and MS-DOS.
+A retro minimalist personal productivity and learning workstation combining task management, a multi-view calendar (`Month` / `Week` / `Day`), a fetch-once YouTube Classroom player, an academic syllabus tracker, focus & nap utilities, and a dual-engine **Gemini 2.5 Flash + Groq Llama 3.3 AI Coach**.
 
 ---
 
 ## ⚡ Tech Stack
 
-- **Frontend**: React 19, Vite, Tailwind CSS v4, Lucide Icons
-- **AI Core**: Groq Cloud SDK (`groq-sdk`), targeting `llama-3.3-70b-versatile` with Function Calling / Tool Use
-- **Retro Design System**: Strict 1-bit Monochrome, CRT scanline effects, Classic Mac OS Pinstriped Window Headers, Dithered Desktop Canvas, Pixel Fonts (`Space Mono`, `Pixel`)
-- **Audio Synthesizer**: Web Audio API (procedural 8-bit square & triangle wave sound effects)
-- **Backend & Real-Time Sync**: Supabase (PostgreSQL Realtime WebSocket sync) + LocalStorage + HTML5 `BroadcastChannel` (cross-tab multi-device sync)
-- **Calendar & Third-Party**: Google Calendar REST API v3 (OAuth 2.0) & iCal (`.ics`) Parser
-- **Notifications**: Web Push API & HTML5 Browser Notification API
+- **Frontend**: React 19, Vite 8, Tailwind CSS v4, Lucide Icons
+- **Design System**: Tokenized themes (**American Retro** default, **Classic Monochrome**, **Midnight Retro**) with **Comfortable** & **Compact** workspace density modes
+- **Typography**: `Press Start 2P` / `Silkscreen` headings, `IBM Plex Mono` workstation controls & metadata, `IBM Plex Sans` for long-form AI responses
+- **AI Core (`api/chat.js`)**: Dual-engine `@google/genai` (`gemini-2.5-flash`) + `groq-sdk` (`llama-3.3-70b-versatile`) with 6-turn memory, automatic failover, and `create_task` / `schedule_topic` function calling
+- **Classroom Video Engine (`api/youtube.js`)**: YouTube Data API v3 fetch-once lecture lookup cached in `video_id` & `alt_video_ids`
+- **Backend & Real-Time Sync**: Supabase (PostgreSQL + Auth + Realtime) + LocalStorage + HTML5 `BroadcastChannel`
+- **Calendar**: Google Calendar REST API v3 (OAuth 2.0) & iCal (`.ics`) Parser
+- **Audio & Alerts**: Web Audio API procedural 8-bit synthesizer & Browser Notification API
 
 ---
 
-## 🤖 New Feature: AI Terminal Task Manager (`[>] AI TERMINAL`)
+## ✨ Key Features
 
-The AI Terminal is a retro CRT overlay that acts as an intelligent study companion and task dispatcher:
-
-1. **Secure Serverless LLM Endpoint (`api/chat.js`)**:
-   - Serverless route running on Vercel Node runtime and Vite dev middleware.
-   - Secures `GROQ_API_KEY` in environment variables without exposing secrets to the browser.
-   - Injects the authenticated user's incomplete `tasks` and `syllabus` items directly into the system prompt context.
-
-2. **Automated Task Creation via Groq Function Calling**:
-   - Defines a `create_task` tool schema specifying `title`, `date` (YYYY-MM-DD), `time` (HH:MM), `priority` (`HIGH`/`MEDIUM`/`LOW`), and `tag` (e.g. `#STUDY`).
-   - When the user asks to add or schedule tasks (e.g., *"Schedule Biology revision tomorrow at 4 PM with HIGH priority tagged #EXAM"*), Groq invokes `create_task`.
-   - The frontend parses the action payload, inserts the record into Supabase `tasks` under the active user's `auth.uid()`, syncs local state instantly, and prints a retro system confirmation message:
-     ```text
-     ✅ Task created: [Review Biology notes]
-     📅 Date: 2026-11-02 | ⏰ Time: 16:00 | ⚡ Priority: HIGH | 🏷️ Tag: #EXAM
-     ```
-
-3. **Retro Terminal Overlay (`src/ChatDesk.jsx`)**:
-   - Monochrome high-contrast window with CRT scanlines, live context counters, and blinking block cursor.
-   - Quick-action suggestion chips for one-click prompts.
-   - Direct launch button `[>] AI TERMINAL` in both the top RetroMenuBar and workspace desktop header.
-
----
-
-## 📚 New Feature: Academic Syllabus Desk (`📚 SYLLABUS`)
-
-- **Topic & Revision Tracking**: Tracks academic syllabus items with dual progress status: `is_learned` and `is_revised`.
-- **Hierarchical Tree View**: Automatically groups items by **Subject** → **Module** → **Topic**.
-- **CSV Bulk Import & Export**: Import your entire syllabus from a CSV file or download a starter template.
-- **Supabase Cloud Sync**: Stores topics in PostgreSQL with row-level security per user.
-
----
-
-## 🍅 New Feature: Draggable Pomodoro Flip Clock (`🍅 POMODORO`)
-
-- **Draggable Retro Window**: Floating, draggable flip-clock timer popup.
-- **Customizable Intervals**: Work session (25m), Short Break (5m), Long Break (15m).
-- **Audio Chimes**: Procedural 8-bit bell notifications on timer completion.
+1. **Resizable Workspace (`35:65` Split)** — Task Desk & Calendar Desk side-by-side with a draggable divider, plus focused `Tasks`, `Calendar`, `Classroom`, and `Syllabus` tabs.
+2. **Classroom Player & Lobby (`src/CourseDesk.jsx`)** — Subject cards with Learned/Revised progress bars, `[ Resume Class ]` to first unlearned topic, 30:70 lecture split (collapsible drawer on mobile), fetch-once YouTube caching, `< Prev` / `Next >`, `Swap Video`, `Complete & Next`, manual URL binding, and `Auto-Schedule` with live preview.
+3. **Calendar Sync & `[CLASS]` Events (`src/components/CalendarDesk.jsx`)** — Scheduled study topics appear directly on calendar dates prioritized above low-priority tasks and link straight to the exact Classroom topic, plus a `+N more` complete daily event modal.
+4. **KAIRO AI Terminal (`src/ChatDesk.jsx`)** — Carbon-black terminal with Gemini/Groq engine switcher, safe Markdown + clickable link rendering, multiline composer, retry on error, and live task/topic scheduling actions.
+5. **Focus Pomodoro & Power Nap** — Draggable Focus Pomodoro flip clock with ambient White/Rain noise and a distraction-free Power Nap countdown alarm.
 
 ---
 
 ## 🚀 Getting Started
 
-### 1. Install Dependencies
 ```bash
 npm install
-```
-
-### 2. Configure Environment Variables
-Copy `.env.example` to `.env` and supply your credentials:
-```bash
 cp .env.example .env
-```
-
-### 3. Start Local Development Server
-```bash
 npm run dev
 ```
+
 Open [http://localhost:5173/](http://localhost:5173/) in your browser.
 
-### 4. Production Build
 ```bash
 npm run build
-npm run preview
+npm run lint
 ```
-
----
-
-## 🔌 Required APIs & Services
-
-| # | Required API | Provider | Purpose | Key Endpoints / Protocols |
-|---|-------------|----------|---------|---------------------------|
-| 1 | **Groq Cloud AI API** | Groq (`groq-sdk`) | LLM schedule optimization & autonomous task creation tool calling | `POST https://api.groq.com/openai/v1/chat/completions` (model: `llama-3.3-70b-versatile`) |
-| 2 | **User Authentication API** | Supabase Auth | Secure signup, login, session JWTs, and Google OAuth | `POST /auth/v1/signup`<br>`POST /auth/v1/token`<br>`GET /auth/v1/authorize?provider=google` |
-| 3 | **Real-Time Database Sync API** | Supabase Realtime (PostgreSQL) | Instant bi-directional multi-device sync for `tasks` and `syllabus` | `wss://<project>.supabase.co/realtime/v1/websocket`<br>`GET/POST/PATCH /rest/v1/tasks`<br>`GET/POST/PATCH /rest/v1/syllabus` |
-| 4 | **Google Calendar REST API v3** | Google Cloud Platform (GCP) | Fetch external meetings and overlay on RetroCal calendar | `GET https://www.googleapis.com/calendar/v3/calendars/primary/events` |
-| 5 | **Web Push API / Service Worker** | W3C Web Push / FCM | Background push reminders for impending task deadlines | `PushManager.subscribe()`<br>`POST https://fcm.googleapis.com/fcm/send` |
-| 6 | **Web Audio API** | Browser Native | Synthesizes retro 8-bit sound effects procedurally | `new AudioContext()`<br>`ctx.createOscillator()` |
 
 ---
 
 ## ⚙️ Environment Variables (`.env`)
 
 ```env
-# 1. Supabase Cloud Database & Auth API
+# Supabase Cloud Database & Auth
 VITE_SUPABASE_URL=https://your-project.supabase.co
 VITE_SUPABASE_ANON_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6...
 
-# 2. Google Calendar API (via OAuth 2.0)
+# Google Calendar API (OAuth 2.0)
 VITE_GOOGLE_CLIENT_ID=your-client-id.apps.googleusercontent.com
 VITE_GOOGLE_API_KEY=AIzaSy...
 
-# 3. Groq Cloud AI API (Server-Side)
-GROQ_API_KEY=gsk_your_groq_api_key_here
+# Server-Side AI & Classroom Lecture APIs
+GEMINI_API_KEY=AIzaSy...
+GROQ_API_KEY=gsk_...
+YOUTUBE_API_KEY=AIzaSy...
 ```
 
 ---
@@ -153,7 +101,7 @@ CREATE INDEX IF NOT EXISTS idx_tasks_user_id ON public.tasks (user_id);
 ALTER PUBLICATION supabase_realtime ADD TABLE public.tasks;
 
 -- =============================================
--- 2. SYLLABUS TABLE (Academic Tracker with RLS)
+-- 2. SYLLABUS TABLE (Academic Tracker & Classroom with RLS)
 -- =============================================
 CREATE TABLE IF NOT EXISTS public.syllabus (
   id TEXT PRIMARY KEY,
@@ -163,6 +111,10 @@ CREATE TABLE IF NOT EXISTS public.syllabus (
   topic TEXT NOT NULL,
   is_learned BOOLEAN DEFAULT FALSE,
   is_revised BOOLEAN DEFAULT FALSE,
+  video_id TEXT,
+  alt_video_ids TEXT[],
+  scheduled_date DATE,
+  sort_order INTEGER,
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
 

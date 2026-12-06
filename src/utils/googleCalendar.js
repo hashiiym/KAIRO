@@ -51,7 +51,7 @@ const generateSampleGoogleEvents = () => {
       date: tomorrowStr,
       startTime: '13:00',
       endTime: '14:30',
-      description: 'Present RetroCal MVP live to stakeholders.',
+      description: 'Present KAIRO workstation live to stakeholders.',
       location: 'Virtual',
       isGoogle: true,
       color: '#000000',

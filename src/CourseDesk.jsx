@@ -11,6 +11,9 @@ import {
   BookOpen,
   Calendar,
   X,
+  SlidersHorizontal,
+  List,
+  Info,
 } from 'lucide-react';
 import { format, addDays, parseISO } from 'date-fns';
 import confetti from 'canvas-confetti';
@@ -18,6 +21,10 @@ import RetroWindow from './components/RetroWindow';
 import { INITIAL_SYLLABUS } from './SyllabusDesk';
 import { sound } from './utils/audio';
 import { supabase } from './utils/storage';
+import ProgressBar from './components/ui/ProgressBar';
+import RetroButton from './components/ui/RetroButton';
+import EmptyState from './components/ui/EmptyState';
+import Modal from './components/ui/Modal';
 
 const LOCAL_STORAGE_KEY = 'retrocal_syllabus_v1';
 
@@ -68,7 +75,7 @@ export function extractYouTubeVideoId(input) {
       }
     }
   } catch {
-    // Fallback regex below
+    // Fallback regex
   }
 
   const regexMatch = trimmed.match(
@@ -91,6 +98,19 @@ function sortTopicsByOrder(items) {
   });
 }
 
+function getSubjectMonogram(subject) {
+  const words = String(subject || 'CR')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (words.length >= 2) {
+    return (words[0][0] + words[1][0]).toUpperCase();
+  }
+  return String(words[0] || 'CR')
+    .slice(0, 2)
+    .toUpperCase();
+}
+
 export default function CourseDesk({
   onClose,
   syllabusItems: externalSyllabusItems,
@@ -104,20 +124,21 @@ export default function CourseDesk({
   const [selectedSubject, setSelectedSubject] = useState(null);
   const [activeTopicId, setActiveTopicId] = useState(null);
   const [collapsedModules, setCollapsedModules] = useState({});
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
   const [isFetchingVideo, setIsFetchingVideo] = useState(false);
   const [videoError, setVideoError] = useState('');
   const [statusFeedback, setStatusFeedback] = useState('');
+  const [showVideoSettings, setShowVideoSettings] = useState(false);
   const [customUrlInput, setCustomUrlInput] = useState('');
   const [retryNonce, setRetryNonce] = useState(0);
 
-  // Auto-Scheduler controls state
+  // Auto-Scheduler Modal state
   const [showAutoScheduler, setShowAutoScheduler] = useState(false);
   const [scheduleStartDate, setScheduleStartDate] = useState(() => format(new Date(), 'yyyy-MM-dd'));
   const [topicsPerDay, setTopicsPerDay] = useState(2);
   const [isScheduling, setIsScheduling] = useState(false);
 
-  // Guard against duplicate in-flight YouTube fetches for the same topic
   const fetchingTopicIdsRef = useRef(new Set());
   const syllabusItemsRef = useRef(syllabusItems);
   syllabusItemsRef.current = syllabusItems;
@@ -153,12 +174,14 @@ export default function CourseDesk({
     }, 4500);
   };
 
-  // Load syllabus items from Supabase (with local fallback matching SyllabusDesk)
+  // Load syllabus items (only show loading if we have no preloaded items)
   useEffect(() => {
     let isMounted = true;
 
     const loadSyllabus = async () => {
-      setIsLoading(true);
+      if (!syllabusItemsRef.current || syllabusItemsRef.current.length === 0) {
+        setIsLoading(true);
+      }
       try {
         let userId = null;
         if (supabase) {
@@ -174,8 +197,6 @@ export default function CourseDesk({
           if (userId) query = query.eq('user_id', userId);
 
           let { data, error } = await query;
-
-          // Fallback if sort_order column is not yet present on table
           if (error) {
             let fallbackQuery = supabase
               .from('syllabus')
@@ -212,9 +233,7 @@ export default function CourseDesk({
               setIsLoading(false);
               return;
             }
-          } catch {
-            // fallback to initial demo data
-          }
+          } catch {}
         }
 
         if (!isMounted) return;
@@ -233,7 +252,7 @@ export default function CourseDesk({
     };
   }, []);
 
-  // Jump directly to a subject & topic when opened from Calendar [CLASS] badge
+  // Jump directly to a subject & topic when opened from Calendar [CLASS] or Syllabus
   useEffect(() => {
     if (!targetTopic?.subject) return;
     setSelectedSubject(targetTopic.subject);
@@ -245,14 +264,11 @@ export default function CourseDesk({
     }
   }, [targetTopic]);
 
-  // Group all syllabus rows by subject for Course Lobby (View 1)
   const courseSummaries = useMemo(() => {
     const groups = {};
     for (const item of syllabusItems) {
       const subj = (item.subject || 'GENERAL STUDIES').trim();
-      if (!groups[subj]) {
-        groups[subj] = [];
-      }
+      if (!groups[subj]) groups[subj] = [];
       groups[subj].push(item);
     }
 
@@ -270,6 +286,7 @@ export default function CourseDesk({
 
         return {
           subject,
+          monogram: getSubjectMonogram(subject),
           topics: sorted,
           total,
           learned,
@@ -282,7 +299,6 @@ export default function CourseDesk({
       });
   }, [syllabusItems]);
 
-  // Active course modules & linear topic list for Classroom Split View (View 2)
   const activeCourse = useMemo(() => {
     if (!selectedSubject) return null;
     return courseSummaries.find((c) => c.subject === selectedSubject) || null;
@@ -302,10 +318,7 @@ export default function CourseDesk({
     }));
   }, [activeCourse]);
 
-  // Linear ordered list matching sidebar module -> topic hierarchy
-  const linearTopics = useMemo(() => {
-    return groupedModules.flatMap((m) => m.topics);
-  }, [groupedModules]);
+  const linearTopics = useMemo(() => groupedModules.flatMap((m) => m.topics), [groupedModules]);
 
   const activeTopicIndex = useMemo(() => {
     if (!activeTopicId) return -1;
@@ -317,7 +330,14 @@ export default function CourseDesk({
     return null;
   }, [linearTopics, activeTopicIndex]);
 
-  // Ensure the module containing the active topic is expanded
+  // If user jumped to a subject without specifying topicId, open first unlearned topic
+  useEffect(() => {
+    if (activeCourse && !activeTopicId && activeCourse.nextUnlearned) {
+      setActiveTopicId(activeCourse.nextUnlearned.id);
+    }
+  }, [activeCourse, activeTopicId]);
+
+  // Expand module containing the active topic
   useEffect(() => {
     if (!activeTopic) return;
     const modName = activeTopic.module_name || 'Module 1: Core Concepts';
@@ -327,7 +347,6 @@ export default function CourseDesk({
     });
   }, [activeTopic]);
 
-  // Persist partial topic update to local state, localStorage, and Supabase
   const persistTopicUpdate = async (topicId, updates) => {
     updateSyllabusItems((prev) =>
       prev.map((item) => (item.id === topicId ? { ...item, ...updates } : item))
@@ -336,16 +355,14 @@ export default function CourseDesk({
     if (supabase) {
       try {
         const { error } = await supabase.from('syllabus').update(updates).eq('id', topicId);
-        if (error) {
-          console.error('Supabase syllabus update error:', error);
-        }
+        if (error) console.error('Supabase syllabus update error:', error);
       } catch (err) {
         console.error('Failed to update syllabus row in Supabase:', err);
       }
     }
   };
 
-  // Fetch-Once, Cache-Forever: when activeTopic has no video_id, call /api/youtube once
+  // Fetch-Once, Cache-Forever YouTube Lecture lookup
   useEffect(() => {
     if (!activeTopic) {
       setVideoError('');
@@ -385,7 +402,7 @@ export default function CourseDesk({
 
         if (!Array.isArray(payload) || payload.length === 0) {
           if (!cancelled) {
-            setVideoError('NO LECTURE VIDEOS FOUND FOR THIS TOPIC. PASTE A YOUTUBE URL BELOW.');
+            setVideoError('No lecture videos found automatically. Open Video Settings to paste a YouTube URL.');
           }
           return;
         }
@@ -398,7 +415,7 @@ export default function CourseDesk({
 
         if (!primaryId) {
           if (!cancelled) {
-            setVideoError('INVALID VIDEO RESPONSE FROM SERVER. PASTE A YOUTUBE URL BELOW.');
+            setVideoError('Invalid video response received. Open Video Settings to paste a YouTube URL.');
           }
           return;
         }
@@ -409,13 +426,13 @@ export default function CourseDesk({
         });
 
         if (!cancelled) {
-          showFeedback(`CACHED LECTURE VIDEO (${payload[0].channelTitle || 'YOUTUBE'})`);
+          showFeedback(`Cached lecture from ${payload[0].channelTitle || 'YouTube'}`);
         }
       } catch (err) {
         console.error('CourseDesk YouTube fetch error:', err);
         if (!cancelled) {
           setVideoError(
-            err?.message || 'UNABLE TO FETCH VIDEO AUTOMATICALLY. PASTE A YOUTUBE URL BELOW.'
+            err?.message || 'Unable to fetch video automatically. Use Video Settings to paste a YouTube URL.'
           );
         }
       } finally {
@@ -431,13 +448,14 @@ export default function CourseDesk({
     };
   }, [activeTopic?.id, activeTopic?.video_id, retryNonce]);
 
-  // View 1 -> View 2 handler
   const handleResumeClass = (course) => {
     sound.playClick();
     setSelectedSubject(course.subject);
     setCollapsedModules({});
     setVideoError('');
     setCustomUrlInput('');
+    setShowVideoSettings(false);
+    setMobileSidebarOpen(false);
     if (course.nextUnlearned) {
       setActiveTopicId(course.nextUnlearned.id);
     }
@@ -449,12 +467,15 @@ export default function CourseDesk({
     setActiveTopicId(null);
     setVideoError('');
     setCustomUrlInput('');
+    setShowVideoSettings(false);
+    setMobileSidebarOpen(false);
   };
 
   const handleSelectTopic = (topicItem) => {
     sound.playClick();
     setVideoError('');
     setActiveTopicId(topicItem.id);
+    setMobileSidebarOpen(false);
   };
 
   const toggleModuleCollapse = (moduleName) => {
@@ -465,7 +486,6 @@ export default function CourseDesk({
     }));
   };
 
-  // Player Control Bar Actions
   const handlePrevTopic = () => {
     if (activeTopicIndex <= 0) return;
     sound.playClick();
@@ -490,7 +510,7 @@ export default function CourseDesk({
         particleCount: 40,
         spread: 60,
         origin: { y: 0.7 },
-        colors: ['#000000', '#666666', '#ffffff'],
+        colors: ['#4B607F', '#F3701E', '#F7F0E8', '#1B1B1B'],
       });
     }
 
@@ -500,9 +520,9 @@ export default function CourseDesk({
       const nextItem = linearTopics[activeTopicIndex + 1];
       setVideoError('');
       setActiveTopicId(nextItem.id);
-      showFeedback(`MARKED LEARNED → LOADED NEXT TOPIC`);
+      showFeedback('Topic marked learned → loaded next lecture');
     } else {
-      showFeedback(`COURSE COMPLETE! ALL TOPICS IN ${activeCourse?.subject} REVIEWED.`);
+      showFeedback(`Course complete! All topics in ${activeCourse?.subject} finished.`);
     }
   };
 
@@ -517,7 +537,7 @@ export default function CourseDesk({
     if (!activeTopic) return;
     if (altVideoList.length === 0) {
       sound.playClick();
-      showFeedback('NO ALTERNATE VIDEOS CACHED. PASTE A CUSTOM YT URL INSTEAD.');
+      showFeedback('No alternate videos cached. Paste a custom YouTube URL in Video Settings.');
       return;
     }
 
@@ -531,7 +551,7 @@ export default function CourseDesk({
       video_id: nextVideoId,
       alt_video_ids: rotatedAltIds,
     });
-    showFeedback(`SWAPPED TO ALT LECTURE (${nextVideoId})`);
+    showFeedback(`Swapped to alternate lecture (${nextVideoId})`);
   };
 
   const handleSaveCustomUrl = async (e) => {
@@ -541,7 +561,7 @@ export default function CourseDesk({
     const extractedId = extractYouTubeVideoId(customUrlInput);
     if (!extractedId) {
       sound.playDelete();
-      showFeedback('INVALID YOUTUBE URL. EXPECTED youtube.com/watch?v=... OR youtu.be/...');
+      showFeedback('Invalid YouTube URL. Expected youtube.com/watch?v=... or youtu.be/...');
       return;
     }
 
@@ -557,7 +577,8 @@ export default function CourseDesk({
       alt_video_ids: updatedAlts,
     });
     setCustomUrlInput('');
-    showFeedback(`SAVED CUSTOM VIDEO (${extractedId})`);
+    setShowVideoSettings(false);
+    showFeedback(`Saved custom video (${extractedId})`);
   };
 
   const handleRetryFetchVideo = () => {
@@ -568,44 +589,58 @@ export default function CourseDesk({
     setRetryNonce((n) => n + 1);
   };
 
-  // Manual scheduled_date set/clear for a single topic
   const handleSetTopicDate = async (topicId, rawDate) => {
     const nextDate = rawDate && rawDate.trim() ? rawDate.trim() : null;
     sound.playClick();
     await persistTopicUpdate(topicId, { scheduled_date: nextDate });
-    showFeedback(nextDate ? `SCHEDULED TOPIC FOR ${nextDate}` : 'CLEARED SCHEDULED DATE');
+    showFeedback(nextDate ? `Scheduled topic for ${nextDate}` : 'Cleared scheduled date');
   };
 
-  // Auto-Schedule all unlearned topics sequentially for the active subject
-  const handleAutoSchedule = async (e) => {
-    e.preventDefault();
-    if (!activeCourse) return;
-
-    const unlearnedTopics = linearTopics.filter((t) => !t.is_learned);
-    if (unlearnedTopics.length === 0) {
-      sound.playClick();
-      showFeedback('ALL TOPICS ARE ALREADY LEARNED — NOTHING TO SCHEDULE.');
-      return;
-    }
+  // Live preview for Auto-Scheduler dialog
+  const schedulePreview = useMemo(() => {
+    if (!activeCourse) return { count: 0, items: [], endDate: null };
+    const unlearned = linearTopics.filter((t) => !t.is_learned);
+    if (unlearned.length === 0) return { count: 0, items: [], endDate: null };
 
     const perDay = Math.max(1, Math.min(20, Number(topicsPerDay) || 2));
     const parsedStart = scheduleStartDate ? parseISO(scheduleStartDate) : new Date();
     const baseDate = isNaN(parsedStart.getTime()) ? new Date() : parsedStart;
+
+    const previewItems = unlearned.map((t, idx) => {
+      const dayOffset = Math.floor(idx / perDay);
+      const dateStr = format(addDays(baseDate, dayOffset), 'yyyy-MM-dd');
+      return { id: t.id, topic: t.topic, dateStr };
+    });
+
+    return {
+      count: unlearned.length,
+      startStr: format(baseDate, 'yyyy-MM-dd'),
+      endStr: previewItems[previewItems.length - 1]?.dateStr || format(baseDate, 'yyyy-MM-dd'),
+      items: previewItems,
+    };
+  }, [activeCourse, linearTopics, scheduleStartDate, topicsPerDay]);
+
+  const handleAutoSchedule = async (e) => {
+    e.preventDefault();
+    if (!activeCourse) return;
+
+    if (schedulePreview.count === 0) {
+      sound.playClick();
+      showFeedback('All topics are already learned — nothing to schedule.');
+      return;
+    }
 
     setIsScheduling(true);
     try {
       const assignmentMap = new Map();
       const dateGroups = new Map();
 
-      unlearnedTopics.forEach((topicItem, idx) => {
-        const dayOffset = Math.floor(idx / perDay);
-        const dateStr = format(addDays(baseDate, dayOffset), 'yyyy-MM-dd');
-        assignmentMap.set(topicItem.id, dateStr);
+      schedulePreview.items.forEach(({ id, dateStr }) => {
+        assignmentMap.set(id, dateStr);
         if (!dateGroups.has(dateStr)) dateGroups.set(dateStr, []);
-        dateGroups.get(dateStr).push(topicItem.id);
+        dateGroups.get(dateStr).push(id);
       });
 
-      // Update local React state & localStorage immediately
       updateSyllabusItems((prev) =>
         prev.map((item) =>
           assignmentMap.has(item.id)
@@ -614,7 +649,6 @@ export default function CourseDesk({
         )
       );
 
-      // Batch update in Supabase grouped by assigned date
       if (supabase) {
         const results = await Promise.all(
           Array.from(dateGroups.entries()).map(([dateStr, ids]) =>
@@ -622,25 +656,22 @@ export default function CourseDesk({
           )
         );
         const firstErr = results.find((r) => r.error)?.error;
-        if (firstErr) {
-          console.error('Supabase auto-schedule batch error:', firstErr);
-        }
+        if (firstErr) console.error('Supabase auto-schedule batch error:', firstErr);
       }
 
       sound.playComplete();
-      const startStr = format(baseDate, 'yyyy-MM-dd');
+      setShowAutoScheduler(false);
       showFeedback(
-        `AUTO-SCHEDULED ${unlearnedTopics.length} TOPICS FROM ${startStr} (${perDay}/DAY)`
+        `Scheduled ${schedulePreview.count} topics (${schedulePreview.startStr} → ${schedulePreview.endStr})`
       );
     } catch (err) {
       console.error('Auto-schedule error:', err);
-      showFeedback('ERROR SCHEDULING TOPICS.');
+      showFeedback('Error scheduling topics.');
     } finally {
       setIsScheduling(false);
     }
   };
 
-  // Clear scheduled_date for all topics in the active subject
   const handleClearSubjectSchedule = async () => {
     if (!activeCourse) return;
     sound.playDelete();
@@ -663,129 +694,273 @@ export default function CourseDesk({
       }
     }
 
-    showFeedback(`CLEARED ALL SCHEDULED DATES FOR ${activeCourse.subject}`);
+    setShowAutoScheduler(false);
+    showFeedback(`Cleared scheduled dates for ${activeCourse.subject}`);
   };
+
+  // Shared Sidebar Content (used in desktop column & mobile collapsible drawer)
+  const renderSidebarContent = () => (
+    <>
+      <div className="border-b border-[var(--kairo-border-strong)] bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)] px-3 py-2.5 flex items-center justify-between gap-2">
+        <span className="font-pixel text-[11px] flex items-center gap-1.5">
+          <BookOpen className="w-3.5 h-3.5" />
+          <span>COURSE OUTLINE</span>
+        </span>
+        <span className="text-[11px] font-mono opacity-90">
+          {activeTopicIndex >= 0 ? `${activeTopicIndex + 1}/${linearTopics.length}` : ''}
+        </span>
+      </div>
+
+      {/* Subject Progress Summary inside Sidebar */}
+      <div className="p-3 border-b border-[var(--kairo-border-subtle)] bg-[var(--kairo-elevated)] space-y-2">
+        <ProgressBar
+          value={activeCourse.learnedPct}
+          tone="primary"
+          label="Learned"
+          meta={`${activeCourse.learned}/${activeCourse.total}`}
+          height="h-2"
+        />
+        <ProgressBar
+          value={activeCourse.revisedPct}
+          tone="accent"
+          label="Revised"
+          meta={`${activeCourse.revised}/${activeCourse.total}`}
+          height="h-2"
+        />
+      </div>
+
+      {/* Collapsible Modules -> Topics */}
+      <div className="overflow-y-auto divide-y divide-[var(--kairo-border-subtle)] flex-1">
+        {groupedModules.map((mod) => {
+          const isCollapsed = Boolean(collapsedModules[mod.moduleName]);
+          const modLearned = mod.topics.filter((t) => t.is_learned).length;
+
+          return (
+            <div key={mod.moduleName}>
+              <button
+                type="button"
+                onClick={() => toggleModuleCollapse(mod.moduleName)}
+                className="w-full text-left px-3 py-2 bg-[var(--kairo-surface)] hover:bg-[var(--kairo-bg)] flex items-center justify-between gap-2 cursor-pointer border-b border-[var(--kairo-border-subtle)] transition-colors duration-150"
+              >
+                <div className="flex items-center gap-1.5 min-w-0">
+                  {isCollapsed ? (
+                    <ChevronRight className="w-3.5 h-3.5 shrink-0 text-[var(--kairo-muted)]" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5 shrink-0 text-[var(--kairo-muted)]" />
+                  )}
+                  <span className="text-xs font-semibold truncate text-[var(--kairo-fg)]">
+                    {mod.moduleName}
+                  </span>
+                </div>
+                <span className="text-[10px] font-mono text-[var(--kairo-muted)] shrink-0">
+                  {modLearned}/{mod.topics.length}
+                </span>
+              </button>
+
+              {!isCollapsed && (
+                <div className="divide-y divide-[var(--kairo-border-subtle)]">
+                  {mod.topics.map((topicItem) => {
+                    const isActive = topicItem.id === activeTopic?.id;
+                    const topicDate = topicItem.scheduled_date
+                      ? String(topicItem.scheduled_date).slice(0, 10)
+                      : '';
+                    return (
+                      <div
+                        key={topicItem.id}
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => handleSelectTopic(topicItem)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            handleSelectTopic(topicItem);
+                          }
+                        }}
+                        className={`w-full text-left px-3 py-2.5 text-xs transition-colors duration-150 cursor-pointer flex flex-col gap-2 ${
+                          isActive
+                            ? 'bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)]'
+                            : 'bg-[var(--kairo-elevated)] text-[var(--kairo-fg)] hover:bg-[var(--kairo-surface)]'
+                        }`}
+                      >
+                        <div className="leading-snug text-xs font-medium">
+                          {isActive ? '▶ ' : ''}
+                          {topicItem.topic}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
+                          <span
+                            className={`px-1.5 py-0.5 border rounded-[2px] font-semibold ${
+                              isActive
+                                ? topicItem.is_learned
+                                  ? 'border-white bg-white text-[#1B1B1B]'
+                                  : 'border-white/40 text-white/75'
+                                : topicItem.is_learned
+                                  ? 'border-[var(--kairo-border-strong)] bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)]'
+                                  : 'border-[var(--kairo-border-subtle)] text-[var(--kairo-muted)]'
+                            }`}
+                          >
+                            [LRN]
+                          </span>
+                          <span
+                            className={`px-1.5 py-0.5 border rounded-[2px] font-semibold ${
+                              isActive
+                                ? topicItem.is_revised
+                                  ? 'border-[var(--kairo-accent)] bg-[var(--kairo-accent)] text-[#1B1B1B]'
+                                  : 'border-white/40 text-white/75'
+                                : topicItem.is_revised
+                                  ? 'border-[var(--kairo-border-strong)] bg-[var(--kairo-accent)] text-[var(--kairo-accent-fg)]'
+                                  : 'border-[var(--kairo-border-subtle)] text-[var(--kairo-muted)]'
+                            }`}
+                          >
+                            [REV]
+                          </span>
+
+                          {/* Manual Scheduled Date Control */}
+                          <div
+                            className="ml-auto flex items-center gap-1"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <input
+                              type="date"
+                              value={topicDate}
+                              onChange={(e) => handleSetTopicDate(topicItem.id, e.target.value)}
+                              aria-label={`Scheduled date for ${topicItem.topic}`}
+                              title="Set or update study date"
+                              className="border border-[var(--kairo-border-subtle)] bg-[var(--kairo-elevated)] text-[var(--kairo-fg)] font-mono text-[10px] px-1 py-0 h-5 rounded-[2px] outline-none"
+                            />
+                            {topicDate && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleSetTopicDate(topicItem.id, null);
+                                }}
+                                className={`border px-1 h-5 rounded-[2px] flex items-center justify-center cursor-pointer ${
+                                  isActive
+                                    ? 'border-white/60 text-white hover:bg-white hover:text-[#1B1B1B]'
+                                    : 'border-[var(--kairo-border-subtle)] text-[var(--kairo-muted)] hover:border-[var(--kairo-border-strong)] hover:text-[var(--kairo-fg)]'
+                                }`}
+                                title="Clear scheduled date"
+                                aria-label={`Clear scheduled date for ${topicItem.topic}`}
+                              >
+                                <X className="w-2.5 h-2.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </>
+  );
 
   // ── VIEW 1: COURSE LOBBY ───────────────────────────────────────────────────
   if (!selectedSubject || !activeCourse) {
     return (
       <RetroWindow
-        title="COURSE PLAYER // CLASSROOM LOBBY"
+        title="CLASSROOM LOBBY"
         subtitle={`${courseSummaries.length} COURSES`}
         icon="📺"
         onClose={onClose}
-        statusText={`CLASSROOM READY | ${syllabusItems.length} TOTAL TOPICS INDEXED`}
+        statusText={`${syllabusItems.length} topics indexed · Fetch-once video caching active`}
       >
-        <div className="space-y-4 font-mono">
-          {/* Lobby Banner */}
-          <div className="border-2 border-black bg-neutral-100 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div>
-              <div className="font-pixel text-xs sm:text-sm font-bold flex items-center gap-2">
-                <Tv className="w-4 h-4" />
-                <span>RETROCAL LECTURE TERMINAL — COURSE LOBBY</span>
-              </div>
-              <p className="text-[11px] text-neutral-600 mt-0.5">
-                Select a subject to resume from your next unlearned topic with cached YouTube lectures.
-              </p>
-            </div>
-            <div className="text-[10px] font-pixel border border-black bg-white px-2 py-1 shrink-0">
-              CACHE MODE: FETCH-ONCE
-            </div>
-          </div>
-
+        <div className="space-y-5 font-mono">
           {isLoading ? (
-            <div className="border-2 border-black p-8 text-center font-pixel text-xs">
-              LOADING COURSE DIRECTORY... _
+            <div className="border border-[var(--kairo-border-subtle)] bg-[var(--kairo-elevated)] rounded-[var(--kairo-radius)] p-8 text-center text-xs text-[var(--kairo-muted)]">
+              Loading course directory…
             </div>
           ) : courseSummaries.length === 0 ? (
-            <div className="border-2 border-black p-8 text-center space-y-2">
-              <div className="font-pixel text-xs font-bold">NO COURSES FOUND IN SYLLABUS</div>
-              <p className="text-xs text-neutral-600">
-                Open [SYLLABUS] to import a CSV or add subjects and topics first.
-              </p>
-            </div>
+            <EmptyState
+              icon={<Tv className="w-9 h-9" />}
+              title="No courses in syllabus"
+              description="Open the Syllabus tab to import a CSV or add subjects and topics first."
+            />
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {courseSummaries.map((course) => (
                 <div
                   key={course.subject}
-                  className="border-2 border-black bg-white shadow-[3px_3px_0px_#000] flex flex-col justify-between p-3.5"
+                  className="border-[1.5px] border-[var(--kairo-border-strong)] bg-[var(--kairo-elevated)] rounded-[var(--kairo-radius)] shadow-[var(--kairo-shadow-sm)] flex flex-col justify-between p-4 h-full"
                 >
-                  <div>
-                    {/* Subject Card Header */}
-                    <div className="flex items-start justify-between gap-2 border-b-2 border-black pb-2 mb-3">
-                      <div>
-                        <div className="text-[10px] font-mono text-neutral-500 uppercase">
-                          {course.moduleCount} {course.moduleCount === 1 ? 'MODULE' : 'MODULES'}
-                        </div>
-                        <h3 className="font-pixel text-xs sm:text-sm font-bold leading-snug break-words">
+                  <div className="space-y-3">
+                    {/* Compact Subject Emblem + Title + Counts */}
+                    <div className="flex items-start gap-3 pb-3 border-b border-[var(--kairo-border-subtle)]">
+                      <div className="w-10 h-10 shrink-0 rounded-[var(--kairo-radius)] bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)] border border-[var(--kairo-border-strong)] flex items-center justify-center font-pixel text-xs font-bold">
+                        {course.monogram}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <h3 className="font-pixel text-xs sm:text-[13px] font-bold leading-snug break-words text-[var(--kairo-fg)]">
                           {course.subject}
                         </h3>
-                      </div>
-                      <span className="border border-black bg-black text-white px-1.5 py-0.5 font-pixel text-[10px] shrink-0">
-                        {course.total} TOPICS
-                      </span>
-                    </div>
-
-                    {/* % Learned Progress Bar */}
-                    <div className="mb-3">
-                      <div className="flex items-center justify-between text-[10px] font-pixel mb-1">
-                        <span>LEARNED</span>
-                        <span>
-                          {course.learned}/{course.total} ({course.learnedPct}%)
-                        </span>
-                      </div>
-                      <div className="w-full h-3 border-2 border-black bg-white p-[1px]">
-                        <div
-                          className="h-full bg-black transition-all duration-300"
-                          style={{ width: `${course.learnedPct}%` }}
-                        />
-                      </div>
-                    </div>
-
-                    {/* % Revised Progress Bar */}
-                    <div className="mb-3">
-                      <div className="flex items-center justify-between text-[10px] font-pixel mb-1">
-                        <span>REVISED</span>
-                        <span>
-                          {course.revised}/{course.total} ({course.revisedPct}%)
-                        </span>
-                      </div>
-                      <div className="w-full h-3 border-2 border-black bg-white p-[1px]">
-                        <div
-                          className="h-full bg-neutral-600 transition-all duration-300"
-                          style={{
-                            width: `${course.revisedPct}%`,
-                            backgroundImage:
-                              'repeating-linear-gradient(45deg, #000 0px, #000 2px, #fff 2px, #fff 4px)',
-                          }}
-                        />
-                      </div>
-                    </div>
-
-                    {/* Next Up Preview */}
-                    {course.nextUnlearned && (
-                      <div className="border border-black bg-neutral-100 p-2 mb-3 text-[11px]">
-                        <div className="text-[9px] font-pixel text-neutral-500 mb-0.5">
-                          {course.learned === course.total ? 'REVIEW FROM START:' : 'NEXT UNLEARNED:'}
+                        <div className="text-[11px] text-[var(--kairo-muted)] mt-0.5">
+                          {course.moduleCount} {course.moduleCount === 1 ? 'module' : 'modules'} ·{' '}
+                          {course.total} topics
                         </div>
-                        <div className="font-bold truncate">{course.nextUnlearned.topic}</div>
+                      </div>
+                    </div>
+
+                    {/* Learned (slate blue) & Revised (orange) Progress Bars */}
+                    <div className="space-y-2.5">
+                      <ProgressBar
+                        value={course.learnedPct}
+                        tone="primary"
+                        label="Learned"
+                        meta={`${course.learned}/${course.total} (${course.learnedPct}%)`}
+                      />
+                      <ProgressBar
+                        value={course.revisedPct}
+                        tone="accent"
+                        label="Revised"
+                        meta={`${course.revised}/${course.total} (${course.revisedPct}%)`}
+                      />
+                    </div>
+
+                    {/* Next Unlearned Topic */}
+                    {course.nextUnlearned && (
+                      <div className="border border-[var(--kairo-border-subtle)] bg-[var(--kairo-surface)] rounded-[var(--kairo-radius)] p-2.5 text-xs">
+                        <div className="text-[10px] font-semibold text-[var(--kairo-muted)] uppercase mb-0.5">
+                          {course.learned === course.total ? 'Review from start' : 'Next up'}
+                        </div>
+                        <div className="font-semibold truncate text-[var(--kairo-fg)]">
+                          {course.nextUnlearned.topic}
+                        </div>
                       </div>
                     )}
                   </div>
 
-                  {/* Resume Class CTA */}
-                  <button
-                    onClick={() => handleResumeClass(course)}
-                    className="w-full border-2 border-black bg-black text-white hover:bg-white hover:text-black font-pixel text-xs py-2 px-3 shadow-[2px_2px_0px_#000] active:translate-x-[1px] active:translate-y-[1px] cursor-pointer flex items-center justify-center gap-2 transition-none"
-                  >
-                    <Play className="w-3.5 h-3.5" />
-                    <span>[ RESUME CLASS ]</span>
-                  </button>
+                  {/* Resume Class Primary CTA */}
+                  <div className="pt-4">
+                    <RetroButton
+                      variant="primary"
+                      size="md"
+                      onClick={() => handleResumeClass(course)}
+                      className="w-full"
+                    >
+                      <Play className="w-3.5 h-3.5" />
+                      <span>Resume Class</span>
+                    </RetroButton>
+                  </div>
                 </div>
               ))}
             </div>
           )}
+
+          {/* Subtle Caching Info Footer */}
+          <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--kairo-muted)] pt-1 border-t border-[var(--kairo-border-subtle)]">
+            <span
+              className="inline-flex items-center gap-1.5"
+              title="Selected lectures are fetched once via /api/youtube and cached in Supabase (video_id + alt_video_ids) so quota is never spent twice."
+            >
+              <Info className="w-3.5 h-3.5 shrink-0" />
+              <span>Lectures are cached automatically per topic after the first lookup.</span>
+            </span>
+          </div>
         </div>
       </RetroWindow>
     );
@@ -799,302 +974,102 @@ export default function CourseDesk({
       icon="📺"
       onClose={onClose}
       headerActions={
-        <button
-          onClick={handleBackToLobby}
-          className="retro-btn px-2 py-0.5 text-[9px] font-pixel"
-          title="Return to Course Lobby"
-        >
-          ← LOBBY
-        </button>
+        <div className="flex items-center gap-1.5">
+          <RetroButton
+            variant="secondary"
+            size="xs"
+            onClick={() => setShowAutoScheduler(true)}
+            title="Auto-schedule unlearned topics"
+          >
+            <Calendar className="w-3 h-3" />
+            <span className="hidden sm:inline">Auto-Schedule</span>
+          </RetroButton>
+          <RetroButton variant="secondary" size="xs" onClick={handleBackToLobby}>
+            <ArrowLeft className="w-3 h-3" />
+            <span>Lobby</span>
+          </RetroButton>
+        </div>
       }
       statusText={
         activeTopic
-          ? `ACTIVE: ${activeTopic.module_name} > ${activeTopic.topic}`
-          : `SUBJECT: ${activeCourse.subject}`
+          ? `${activeTopic.module_name} · ${activeTopic.topic}${
+              activeTopic.scheduled_date ? ` · Scheduled ${String(activeTopic.scheduled_date).slice(0, 10)}` : ''
+            }`
+          : activeCourse.subject
       }
     >
       <div className="font-mono space-y-3">
-        {/* Top Classroom Sub-Bar */}
-        <div className="border-2 border-black bg-neutral-100 px-3 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
+        {/* Feedback Toast */}
+        {statusFeedback && (
+          <div className="border border-[var(--kairo-border-strong)] bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)] rounded-[var(--kairo-radius)] px-3 py-2 text-xs flex items-center justify-between gap-2">
+            <span>{statusFeedback}</span>
             <button
-              onClick={handleBackToLobby}
-              className="border border-black bg-white hover:bg-black hover:text-white px-2 py-1 font-pixel text-[10px] flex items-center gap-1 shrink-0 cursor-pointer"
+              type="button"
+              onClick={() => setStatusFeedback('')}
+              className="underline text-[11px] cursor-pointer shrink-0"
             >
-              <ArrowLeft className="w-3 h-3" />
-              <span>COURSES</span>
+              Dismiss
             </button>
-            <div className="min-w-0">
-              <div className="text-[10px] text-neutral-500 truncate">
-                {activeTopic?.module_name || 'MODULE'}
-              </div>
-              <div className="font-pixel text-xs font-bold truncate">
-                {activeTopic?.topic || 'SELECT A TOPIC'}
-              </div>
-            </div>
           </div>
+        )}
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0 text-[10px] font-pixel">
-            <button
-              onClick={() => {
-                sound.playClick();
-                setShowAutoScheduler((prev) => !prev);
-              }}
-              className={`border border-black px-2 py-0.5 flex items-center gap-1 cursor-pointer shadow-[1px_1px_0px_#000] ${
-                showAutoScheduler
-                  ? 'bg-black text-white font-bold'
-                  : 'bg-white hover:bg-black hover:text-white'
-              }`}
-              title="Toggle Auto-Scheduler for unlearned topics"
-            >
-              <Calendar className="w-3 h-3" />
-              <span>[ AUTO-SCHEDULE ]</span>
-            </button>
-            <span className="border border-black bg-white px-2 py-0.5">
-              LEARNED: {activeCourse.learnedPct}%
+        {/* Mobile Collapsible Topic Index Toggle */}
+        <div className="lg:hidden flex items-center justify-between gap-2">
+          <RetroButton
+            variant="secondary"
+            size="sm"
+            onClick={() => setMobileSidebarOpen((v) => !v)}
+            className="w-full justify-between"
+          >
+            <span className="flex items-center gap-2">
+              <List className="w-4 h-4" />
+              <span>Course Outline ({activeTopicIndex >= 0 ? `${activeTopicIndex + 1}/${linearTopics.length}` : ''})</span>
             </span>
-            <span className="border border-black bg-white px-2 py-0.5">
-              REVISED: {activeCourse.revisedPct}%
-            </span>
-          </div>
+            {mobileSidebarOpen ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+          </RetroButton>
         </div>
 
-        {/* Compact Auto-Scheduler Bar */}
-        {showAutoScheduler && (
-          <form
-            onSubmit={handleAutoSchedule}
-            className="border-2 border-black bg-white p-2.5 shadow-[2px_2px_0px_#000] flex flex-wrap items-center justify-between gap-3 text-xs"
-          >
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="flex items-center gap-1.5">
-                <label className="font-pixel text-[10px] uppercase">START DATE:</label>
-                <input
-                  type="date"
-                  value={scheduleStartDate}
-                  onChange={(e) => setScheduleStartDate(e.target.value)}
-                  className="border-2 border-black px-1.5 py-0.5 text-[11px] font-mono bg-white"
-                  required
-                />
-              </div>
-
-              <div className="flex items-center gap-1.5">
-                <label className="font-pixel text-[10px] uppercase">TOPICS / DAY:</label>
-                <input
-                  type="number"
-                  min="1"
-                  max="20"
-                  value={topicsPerDay}
-                  onChange={(e) =>
-                    setTopicsPerDay(Math.max(1, Math.min(20, Number(e.target.value) || 1)))
-                  }
-                  className="border-2 border-black px-1.5 py-0.5 text-[11px] font-mono w-14 text-center bg-white"
-                  required
-                />
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <button
-                type="submit"
-                disabled={isScheduling}
-                className="border-2 border-black bg-black text-white hover:bg-white hover:text-black px-3 py-1 font-pixel text-[10px] shadow-[2px_2px_0px_#000] cursor-pointer disabled:opacity-50"
-              >
-                {isScheduling ? '[ SCHEDULING... ]' : '[ SCHEDULE UNLEARNED ]'}
-              </button>
-              <button
-                type="button"
-                onClick={handleClearSubjectSchedule}
-                className="border border-black bg-white hover:bg-black hover:text-white px-2 py-1 font-pixel text-[10px] cursor-pointer"
-                title="Clear scheduled dates for this subject"
-              >
-                [ CLEAR ]
-              </button>
-            </div>
-          </form>
+        {mobileSidebarOpen && (
+          <aside className="lg:hidden border border-[var(--kairo-border-strong)] bg-[var(--kairo-elevated)] rounded-[var(--kairo-radius)] flex flex-col max-h-[420px] overflow-hidden">
+            {renderSidebarContent()}
+          </aside>
         )}
 
-        {/* Status Feedback Toast */}
-        {statusFeedback && (
-          <div className="border-2 border-black bg-black text-white px-3 py-1.5 text-[11px] font-pixel flex items-center justify-between">
-            <span>&gt; {statusFeedback}</span>
-            <button
-              onClick={() => setStatusFeedback('')}
-              className="text-white hover:underline text-[10px] ml-2 cursor-pointer"
-            >
-              [OK]
-            </button>
-          </div>
-        )}
-
-        {/* Split Layout: 30% Sidebar / 70% Video Stage */}
-        <div className="flex flex-col lg:flex-row gap-4 items-start">
-          {/* LEFT SIDEBAR (30%): Collapsible Modules -> Topics */}
-          <aside className="w-full lg:w-[30%] border-2 border-black bg-white shadow-[3px_3px_0px_#000] flex flex-col max-h-[640px]">
-            <div className="border-b-2 border-black bg-black text-white px-3 py-2 flex items-center justify-between">
-              <span className="font-pixel text-[11px] flex items-center gap-1.5">
-                <BookOpen className="w-3.5 h-3.5" />
-                <span>SYLLABUS INDEX</span>
-              </span>
-              <span className="text-[10px] font-mono">
-                {activeTopicIndex >= 0 ? `${activeTopicIndex + 1}/${linearTopics.length}` : ''}
-              </span>
-            </div>
-
-            <div className="overflow-y-auto divide-y divide-black">
-              {groupedModules.map((mod) => {
-                const isCollapsed = Boolean(collapsedModules[mod.moduleName]);
-                const modLearned = mod.topics.filter((t) => t.is_learned).length;
-
-                return (
-                  <div key={mod.moduleName}>
-                    {/* Module Accordion Header */}
-                    <button
-                      onClick={() => toggleModuleCollapse(mod.moduleName)}
-                      className="w-full text-left px-2.5 py-2 bg-neutral-100 hover:bg-neutral-200 flex items-center justify-between gap-2 cursor-pointer border-b border-black"
-                    >
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        {isCollapsed ? (
-                          <ChevronRight className="w-3.5 h-3.5 shrink-0" />
-                        ) : (
-                          <ChevronDown className="w-3.5 h-3.5 shrink-0" />
-                        )}
-                        <span className="font-pixel text-[10px] font-bold truncate">
-                          {mod.moduleName}
-                        </span>
-                      </div>
-                      <span className="text-[9px] font-mono bg-white border border-black px-1 shrink-0">
-                        {modLearned}/{mod.topics.length}
-                      </span>
-                    </button>
-
-                    {/* Module Topics */}
-                    {!isCollapsed && (
-                      <div className="divide-y divide-neutral-300">
-                        {mod.topics.map((topicItem) => {
-                          const isActive = topicItem.id === activeTopic?.id;
-                          const topicDate = topicItem.scheduled_date
-                            ? String(topicItem.scheduled_date).slice(0, 10)
-                            : '';
-                          return (
-                            <div
-                              key={topicItem.id}
-                              role="button"
-                              tabIndex={0}
-                              onClick={() => handleSelectTopic(topicItem)}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter' || e.key === ' ') {
-                                  e.preventDefault();
-                                  handleSelectTopic(topicItem);
-                                }
-                              }}
-                              className={`w-full text-left px-3 py-2 text-xs transition-none cursor-pointer flex flex-col gap-1.5 ${
-                                isActive
-                                  ? 'bg-black text-white'
-                                  : 'bg-white text-black hover:bg-neutral-100'
-                              }`}
-                            >
-                              <div className="flex items-start justify-between gap-2">
-                                <span
-                                  className={`leading-snug text-[11px] ${
-                                    isActive ? 'font-bold' : ''
-                                  }`}
-                                >
-                                  {isActive ? '▶ ' : ''}
-                                  {topicItem.topic}
-                                </span>
-                              </div>
-
-                              {/* [LRN], [REV], and Manual Schedule Date Control */}
-                              <div className="flex flex-wrap items-center gap-1.5 text-[9px] font-pixel">
-                                <span
-                                  className={`px-1 border ${
-                                    isActive
-                                      ? topicItem.is_learned
-                                        ? 'border-white bg-white text-black font-bold'
-                                        : 'border-neutral-500 text-neutral-400'
-                                      : topicItem.is_learned
-                                        ? 'border-black bg-black text-white font-bold'
-                                        : 'border-neutral-400 text-neutral-400'
-                                  }`}
-                                >
-                                  [LRN]
-                                </span>
-                                <span
-                                  className={`px-1 border ${
-                                    isActive
-                                      ? topicItem.is_revised
-                                        ? 'border-white bg-white text-black font-bold'
-                                        : 'border-neutral-500 text-neutral-400'
-                                      : topicItem.is_revised
-                                        ? 'border-black bg-black text-white font-bold'
-                                        : 'border-neutral-400 text-neutral-400'
-                                  }`}
-                                >
-                                  [REV]
-                                </span>
-                                {topicItem.video_id && (
-                                  <span
-                                    className={`text-[9px] ${
-                                      isActive ? 'text-neutral-300' : 'text-neutral-500'
-                                    }`}
-                                    title="Video cached"
-                                  >
-                                    [YT:OK]
-                                  </span>
-                                )}
-
-                                <div
-                                  className="ml-auto flex items-center gap-1"
-                                  onClick={(e) => e.stopPropagation()}
-                                >
-                                  <input
-                                    type="date"
-                                    value={topicDate}
-                                    onChange={(e) => handleSetTopicDate(topicItem.id, e.target.value)}
-                                    title="Set or update study date"
-                                    className="border border-black bg-white text-black font-mono text-[9px] px-1 py-0 h-4 outline-none"
-                                  />
-                                  {topicDate && (
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        handleSetTopicDate(topicItem.id, null);
-                                      }}
-                                      className={`border px-1 h-4 flex items-center justify-center cursor-pointer ${
-                                        isActive
-                                          ? 'border-white text-white hover:bg-white hover:text-black'
-                                          : 'border-black text-black hover:bg-black hover:text-white'
-                                      }`}
-                                      title="Clear scheduled date"
-                                    >
-                                      <X className="w-2.5 h-2.5" />
-                                    </button>
-                                  )}
-                                </div>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+        {/* Desktop 30:70 Split Layout */}
+        <div className="flex flex-col lg:flex-row gap-5 items-start">
+          {/* LEFT SIDEBAR (30%) */}
+          <aside className="hidden lg:flex w-full lg:w-[30%] border border-[var(--kairo-border-strong)] bg-[var(--kairo-elevated)] rounded-[var(--kairo-radius)] shadow-[var(--kairo-shadow-sm)] flex-col max-h-[660px] overflow-hidden">
+            {renderSidebarContent()}
           </aside>
 
-          {/* MAIN VIDEO STAGE (70%) */}
+          {/* MAIN LECTURE AREA (70%) */}
           <section className="w-full lg:w-[70%] space-y-3">
-            {/* Responsive 16:9 YouTube IFrame Stage */}
-            <div className="border-2 border-black bg-black shadow-[4px_4px_0px_#000] aspect-video w-full relative overflow-hidden flex items-center justify-center">
+            {/* Clear Module & Topic Heading */}
+            <div className="border border-[var(--kairo-border-subtle)] bg-[var(--kairo-elevated)] rounded-[var(--kairo-radius)] px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-[11px] font-mono text-[var(--kairo-muted)] truncate">
+                  {activeTopic?.module_name || 'Module'}
+                </div>
+                <h3 className="text-sm sm:text-base font-bold text-[var(--kairo-fg)] leading-snug">
+                  {activeTopic?.topic || 'Select a topic from the course outline'}
+                </h3>
+              </div>
+              {activeTopic?.scheduled_date && (
+                <span className="px-2 py-0.5 text-[11px] font-semibold border border-[var(--kairo-primary)] bg-[var(--kairo-surface)] text-[var(--kairo-primary)] rounded-[var(--kairo-radius)] shrink-0">
+                  Scheduled: {String(activeTopic.scheduled_date).slice(0, 10)}
+                </span>
+              )}
+            </div>
+
+            {/* Responsive 16:9 YouTube Player */}
+            <div className="border-2 border-[var(--kairo-border-strong)] bg-[#1B1B1B] rounded-[var(--kairo-radius)] shadow-[var(--kairo-shadow)] aspect-video w-full relative overflow-hidden flex items-center justify-center">
               {isFetchingVideo ? (
-                <div className="text-white text-center p-6 space-y-2">
-                  <div className="font-pixel text-sm tracking-widest animate-pulse">
-                    [ FETCHING LECTURE STREAM... ]
+                <div className="text-[#F7F0E8] text-center p-6 space-y-2">
+                  <div className="font-pixel text-xs tracking-wider animate-pulse">
+                    FETCHING LECTURE STREAM…
                   </div>
-                  <div className="text-xs text-neutral-400">
-                    QUERY: {activeTopic?.subject} — {activeTopic?.topic}
+                  <div className="text-xs opacity-75">
+                    {activeTopic?.subject} — {activeTopic?.topic}
                   </div>
                 </div>
               ) : activeTopic?.video_id ? (
@@ -1107,112 +1082,229 @@ export default function CourseDesk({
                   allowFullScreen
                 />
               ) : (
-                <div className="text-white text-center p-6 max-w-md space-y-3">
-                  <div className="font-pixel text-xs text-neutral-300 uppercase">
-                    [ NO VIDEO STREAM LOADED ]
+                <div className="text-[#F7F0E8] text-center p-6 max-w-md space-y-3">
+                  <div className="font-pixel text-xs text-[#F3701E] uppercase">
+                    NO VIDEO STREAM LOADED
                   </div>
-                  <p className="text-xs text-neutral-400">
-                    {videoError || 'Paste any YouTube lecture URL below to bind it to this topic.'}
+                  <p className="text-xs opacity-80 leading-relaxed">
+                    {videoError || 'No lecture video is bound to this topic yet.'}
                   </p>
-                  <button
-                    onClick={handleRetryFetchVideo}
-                    className="border border-white bg-black text-white hover:bg-white hover:text-black px-3 py-1 font-pixel text-[10px] cursor-pointer"
-                  >
-                    [ RETRY AUTO-FETCH ]
-                  </button>
+                  <div className="flex items-center justify-center gap-2 flex-wrap">
+                    <RetroButton variant="secondary" size="sm" onClick={handleRetryFetchVideo}>
+                      Retry Auto-Fetch
+                    </RetroButton>
+                    <RetroButton
+                      variant="accent"
+                      size="sm"
+                      onClick={() => setShowVideoSettings(true)}
+                    >
+                      Paste YouTube URL
+                    </RetroButton>
+                  </div>
                 </div>
               )}
             </div>
 
             {/* Player Control Bar */}
-            <div className="border-2 border-black bg-white p-3 shadow-[3px_3px_0px_#000] space-y-3">
-              {/* Primary Navigation & Actions Row */}
+            <div className="border border-[var(--kairo-border-subtle)] bg-[var(--kairo-elevated)] rounded-[var(--kairo-radius)] p-3 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <button
+                  <RetroButton
+                    variant="secondary"
+                    size="sm"
                     onClick={handlePrevTopic}
                     disabled={activeTopicIndex <= 0}
-                    className={`border-2 border-black px-3 py-1.5 font-pixel text-[11px] shadow-[2px_2px_0px_#000] transition-none ${
-                      activeTopicIndex <= 0
-                        ? 'bg-neutral-200 text-neutral-400 border-neutral-400 shadow-none cursor-not-allowed'
-                        : 'bg-white hover:bg-black hover:text-white cursor-pointer active:translate-x-[1px] active:translate-y-[1px]'
-                    }`}
                   >
-                    [ &lt; PREV ]
-                  </button>
-                  <button
+                    &lt; Prev
+                  </RetroButton>
+                  <RetroButton
+                    variant="secondary"
+                    size="sm"
                     onClick={handleNextTopic}
                     disabled={activeTopicIndex < 0 || activeTopicIndex >= linearTopics.length - 1}
-                    className={`border-2 border-black px-3 py-1.5 font-pixel text-[11px] shadow-[2px_2px_0px_#000] transition-none ${
-                      activeTopicIndex < 0 || activeTopicIndex >= linearTopics.length - 1
-                        ? 'bg-neutral-200 text-neutral-400 border-neutral-400 shadow-none cursor-not-allowed'
-                        : 'bg-white hover:bg-black hover:text-white cursor-pointer active:translate-x-[1px] active:translate-y-[1px]'
-                    }`}
                   >
-                    [ NEXT &gt; ]
-                  </button>
+                    Next &gt;
+                  </RetroButton>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  <button
+                  <RetroButton
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => setShowVideoSettings((v) => !v)}
+                    aria-expanded={showVideoSettings}
+                    title="Replace or bind a custom YouTube URL"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                    <span>Video Settings</span>
+                  </RetroButton>
+
+                  <RetroButton
+                    variant="secondary"
+                    size="sm"
                     onClick={handleSwapVideo}
                     disabled={!activeTopic || altVideoList.length === 0}
-                    className={`border-2 border-black px-3 py-1.5 font-pixel text-[11px] flex items-center gap-1.5 shadow-[2px_2px_0px_#000] transition-none ${
-                      !activeTopic || altVideoList.length === 0
-                        ? 'bg-neutral-200 text-neutral-400 border-neutral-400 shadow-none cursor-not-allowed'
-                        : 'bg-white hover:bg-black hover:text-white cursor-pointer active:translate-x-[1px] active:translate-y-[1px]'
-                    }`}
                     title={
                       altVideoList.length > 0
                         ? `Cycle to next cached lecture (${altVideoList.length} alternate options)`
                         : 'No alternate video IDs cached for this topic'
                     }
                   >
-                    <RefreshCw className="w-3 h-3" />
-                    <span>[ ↻ SWAP VIDEO ]</span>
-                    {altVideoList.length > 0 && (
-                      <span className="text-[9px] opacity-75">({altVideoList.length})</span>
-                    )}
-                  </button>
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>Swap Video {altVideoList.length > 0 ? `(${altVideoList.length})` : ''}</span>
+                  </RetroButton>
 
-                  <button
+                  {/* Primary Orange Complete & Next CTA */}
+                  <RetroButton
+                    variant="accent"
+                    size="sm"
                     onClick={handleCompleteAndNext}
                     disabled={!activeTopic}
-                    className="border-2 border-black bg-black text-white hover:bg-white hover:text-black px-3.5 py-1.5 font-pixel text-[11px] flex items-center gap-1.5 shadow-[2px_2px_0px_#000] active:translate-x-[1px] active:translate-y-[1px] cursor-pointer transition-none"
                   >
                     <Check className="w-3.5 h-3.5" />
-                    <span>[ ✓ COMPLETE &amp; NEXT ]</span>
-                  </button>
+                    <span>Complete &amp; Next</span>
+                  </RetroButton>
                 </div>
               </div>
 
-              {/* Paste Custom YouTube URL Row */}
-              <form
-                onSubmit={handleSaveCustomUrl}
-                className="pt-2 border-t border-black flex flex-col sm:flex-row items-stretch sm:items-center gap-2"
-              >
-                <div className="flex items-center gap-1.5 text-[10px] font-pixel shrink-0">
-                  <LinkIcon className="w-3.5 h-3.5" />
-                  <span>[ PASTE YT URL ]</span>
-                </div>
-                <input
-                  type="text"
-                  value={customUrlInput}
-                  onChange={(e) => setCustomUrlInput(e.target.value)}
-                  placeholder="https://www.youtube.com/watch?v=... or https://youtu.be/..."
-                  className="flex-1 border-2 border-black px-2.5 py-1 text-xs font-mono bg-white outline-none focus:bg-neutral-50"
-                />
-                <button
-                  type="submit"
-                  className="border-2 border-black bg-white hover:bg-black hover:text-white px-3 py-1 font-pixel text-[10px] shadow-[2px_2px_0px_#000] active:translate-x-[1px] active:translate-y-[1px] cursor-pointer shrink-0"
+              {/* Manual YouTube URL Replacement inside Video Settings */}
+              {showVideoSettings && (
+                <form
+                  onSubmit={handleSaveCustomUrl}
+                  className="pt-3 border-t border-[var(--kairo-border-subtle)] flex flex-col sm:flex-row items-stretch sm:items-center gap-2"
                 >
-                  [ SAVE VIDEO ]
-                </button>
-              </form>
+                  <label className="flex items-center gap-1.5 text-xs font-semibold shrink-0 text-[var(--kairo-fg)]">
+                    <LinkIcon className="w-3.5 h-3.5" />
+                    <span>Paste YouTube URL:</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={customUrlInput}
+                    onChange={(e) => setCustomUrlInput(e.target.value)}
+                    placeholder="https://www.youtube.com/watch?v=... or https://youtu.be/..."
+                    className="flex-1 border border-[var(--kairo-border-subtle)] focus:border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] px-2.5 py-1.5 text-xs font-mono bg-[var(--kairo-surface)] text-[var(--kairo-fg)] outline-none"
+                  />
+                  <RetroButton type="submit" variant="primary" size="sm">
+                    Save Video
+                  </RetroButton>
+                </form>
+              )}
             </div>
           </section>
         </div>
       </div>
+
+      {/* Auto-Schedule Dialog with Live Schedule Preview */}
+      <Modal
+        isOpen={showAutoScheduler}
+        onClose={() => setShowAutoScheduler(false)}
+        maxWidth="max-w-md"
+      >
+        <RetroWindow
+          title="AUTO-SCHEDULE TOPICS"
+          subtitle={activeCourse.subject}
+          onClose={() => setShowAutoScheduler(false)}
+        >
+          <form onSubmit={handleAutoSchedule} className="space-y-4 font-mono text-xs">
+            <p className="text-[var(--kairo-muted)] leading-relaxed">
+              Sequentially assigns dates to all unlearned topics ({schedulePreview.count} remaining) in{' '}
+              <strong>{activeCourse.subject}</strong>.
+            </p>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block font-semibold mb-1 text-[11px]">Start Date</label>
+                <input
+                  type="date"
+                  value={scheduleStartDate}
+                  onChange={(e) => setScheduleStartDate(e.target.value)}
+                  className="w-full border border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] px-2.5 py-1.5 bg-[var(--kairo-elevated)] text-[var(--kairo-fg)]"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold mb-1 text-[11px]">Topics Per Day</label>
+                <input
+                  type="number"
+                  min="1"
+                  max="20"
+                  value={topicsPerDay}
+                  onChange={(e) =>
+                    setTopicsPerDay(Math.max(1, Math.min(20, Number(e.target.value) || 1)))
+                  }
+                  className="w-full border border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] px-2.5 py-1.5 bg-[var(--kairo-elevated)] text-[var(--kairo-fg)]"
+                  required
+                />
+              </div>
+            </div>
+
+            {/* Schedule Preview */}
+            <div className="border border-[var(--kairo-border-subtle)] bg-[var(--kairo-elevated)] rounded-[var(--kairo-radius)] p-3 space-y-2">
+              <div className="font-semibold text-[11px] flex items-center justify-between">
+                <span>Schedule Preview</span>
+                {schedulePreview.count > 0 && (
+                  <span className="text-[var(--kairo-primary)]">
+                    {schedulePreview.startStr} → {schedulePreview.endStr}
+                  </span>
+                )}
+              </div>
+
+              {schedulePreview.count === 0 ? (
+                <div className="text-[11px] text-[var(--kairo-muted)]">
+                  All topics in this subject are already marked learned.
+                </div>
+              ) : (
+                <div className="max-h-36 overflow-y-auto divide-y divide-[var(--kairo-border-subtle)] text-[11px]">
+                  {schedulePreview.items.slice(0, 6).map((row) => (
+                    <div key={row.id} className="py-1 flex items-center justify-between gap-2">
+                      <span className="truncate">{row.topic}</span>
+                      <span className="shrink-0 font-semibold text-[var(--kairo-primary)]">
+                        {row.dateStr}
+                      </span>
+                    </div>
+                  ))}
+                  {schedulePreview.items.length > 6 && (
+                    <div className="pt-1 text-[10px] text-[var(--kairo-muted)]">
+                      +{schedulePreview.items.length - 6} more topics scheduled…
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--kairo-border-subtle)]">
+              <RetroButton
+                type="button"
+                variant="danger"
+                size="sm"
+                onClick={handleClearSubjectSchedule}
+              >
+                Clear All Dates
+              </RetroButton>
+
+              <div className="flex items-center gap-2">
+                <RetroButton
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setShowAutoScheduler(false)}
+                >
+                  Cancel
+                </RetroButton>
+                <RetroButton
+                  type="submit"
+                  variant="accent"
+                  size="sm"
+                  disabled={isScheduling || schedulePreview.count === 0}
+                >
+                  {isScheduling ? 'Scheduling…' : 'Apply Schedule'}
+                </RetroButton>
+              </div>
+            </div>
+          </form>
+        </RetroWindow>
+      </Modal>
     </RetroWindow>
   );
 }
