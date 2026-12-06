@@ -356,18 +356,22 @@ export default function TaskDesk({
           task.completed ? 'opacity-65' : ''
         }`}
       >
-        {/* Accessible Checkbox */}
+        {/* Accessible Checkbox (40px touch area on mobile, crisp 16px square visual) */}
         <button
           type="button"
           onClick={() => handleToggle(task)}
-          className={`mt-0.5 w-4 h-4 border-[1.5px] rounded-[2px] flex items-center justify-center shrink-0 cursor-pointer transition-colors duration-150 ${
-            task.completed
-              ? 'bg-[var(--kairo-primary)] border-[var(--kairo-border-strong)] text-[var(--kairo-primary-fg)]'
-              : 'bg-[var(--kairo-surface)] border-[var(--kairo-border-strong)] hover:bg-[var(--kairo-bg)]'
-          }`}
+          className="min-w-[40px] min-h-[40px] -m-2.5 md:m-0 md:min-w-0 md:min-h-0 md:mt-0.5 md:w-4 md:h-4 flex items-center justify-center shrink-0 cursor-pointer group"
           aria-label={task.completed ? `Mark "${task.title}" pending` : `Complete "${task.title}"`}
         >
-          {task.completed && <span className="text-[10px] font-bold leading-none">✓</span>}
+          <span
+            className={`w-5 h-5 md:w-4 md:h-4 border-[1.5px] rounded-[2px] flex items-center justify-center transition-colors duration-150 ${
+              task.completed
+                ? 'bg-[var(--kairo-primary)] border-[var(--kairo-border-strong)] text-[var(--kairo-primary-fg)]'
+                : 'bg-[var(--kairo-surface)] border-[var(--kairo-border-strong)] group-hover:bg-[var(--kairo-bg)]'
+            }`}
+          >
+            {task.completed && <span className="text-[10px] font-bold leading-none">✓</span>}
+          </span>
         </button>
 
         {/* Readable Title + Single Compact Metadata Line */}
@@ -411,7 +415,7 @@ export default function TaskDesk({
               onClick={toggle}
               aria-label={`Task actions for ${task.title}`}
               aria-expanded={isOpen}
-              className="p-1 border border-transparent hover:border-[var(--kairo-border-subtle)] rounded-[var(--kairo-radius)] text-[var(--kairo-muted)] hover:text-[var(--kairo-fg)] cursor-pointer shrink-0"
+              className="min-h-[40px] min-w-[40px] md:min-h-0 md:min-w-0 p-1 flex items-center justify-center border border-transparent hover:border-[var(--kairo-border-subtle)] rounded-[var(--kairo-radius)] text-[var(--kairo-muted)] hover:text-[var(--kairo-fg)] cursor-pointer shrink-0"
             >
               <MoreHorizontal className="w-4 h-4" />
             </button>
@@ -507,7 +511,7 @@ export default function TaskDesk({
                   type="button"
                   onClick={toggle}
                   aria-expanded={isOpen}
-                  className={`h-8 px-2.5 border rounded-[var(--kairo-radius)] text-xs font-mono font-semibold flex items-center gap-1.5 cursor-pointer transition-colors duration-150 ${
+                  className={`min-h-[40px] md:min-h-0 h-8 px-2.5 border rounded-[var(--kairo-radius)] text-xs font-mono font-semibold flex items-center gap-1.5 cursor-pointer transition-colors duration-150 ${
                     selectedTag !== '#ALL'
                       ? 'bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)] border-[var(--kairo-border-strong)]'
                       : 'bg-[var(--kairo-elevated)] text-[var(--kairo-fg)] border-[var(--kairo-border-subtle)] hover:border-[var(--kairo-border-strong)]'
@@ -576,7 +580,7 @@ export default function TaskDesk({
                   onClick={toggle}
                   aria-label="Task data actions"
                   aria-expanded={isOpen}
-                  className="h-8 w-8 border border-[var(--kairo-border-subtle)] bg-[var(--kairo-elevated)] hover:border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] flex items-center justify-center cursor-pointer"
+                  className="min-h-[40px] min-w-[40px] md:min-h-0 md:min-w-0 h-8 w-8 border border-[var(--kairo-border-subtle)] bg-[var(--kairo-elevated)] hover:border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] flex items-center justify-center cursor-pointer"
                   title="Import CSV, Export JSON, or Wipe Data"
                 >
                   <MoreHorizontal className="w-4 h-4" />
@@ -648,7 +652,7 @@ export default function TaskDesk({
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             aria-label="Search tasks"
-            className="w-full border border-[var(--kairo-border-subtle)] focus:border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] pl-8 pr-3 py-1.5 text-xs sm:text-sm bg-[var(--kairo-elevated)] text-[var(--kairo-fg)] outline-none placeholder:text-[var(--kairo-muted)]"
+            className="w-full min-h-[40px] md:min-h-0 border border-[var(--kairo-border-subtle)] focus:border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] pl-8 pr-3 py-1.5 text-base md:text-xs sm:text-sm bg-[var(--kairo-elevated)] text-[var(--kairo-fg)] outline-none placeholder:text-[var(--kairo-muted)]"
           />
         </div>
       </div>
@@ -687,7 +691,7 @@ export default function TaskDesk({
                 setShowCompleted((prev) => !prev);
               }}
               aria-expanded={showCompleted}
-              className="w-full flex items-center justify-between px-3 py-1.5 border border-[var(--kairo-border-subtle)] bg-[var(--kairo-elevated)] hover:border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] text-xs font-semibold text-[var(--kairo-muted)] hover:text-[var(--kairo-fg)] cursor-pointer"
+              className="w-full min-h-[40px] md:min-h-0 flex items-center justify-between px-3 py-1.5 border border-[var(--kairo-border-subtle)] bg-[var(--kairo-elevated)] hover:border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] text-xs font-semibold text-[var(--kairo-muted)] hover:text-[var(--kairo-fg)] cursor-pointer"
             >
               <span className="flex items-center gap-1.5">
                 {showCompleted ? (

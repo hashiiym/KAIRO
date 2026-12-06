@@ -188,22 +188,22 @@ export default function RetroMenuBar({
       ref={menuContainerRef}
       className="w-full bg-[var(--kairo-surface)] border-b-2 border-[var(--kairo-border-strong)] text-xs font-mono select-none sticky top-0 z-40 shadow-[0_2px_0px_var(--kairo-border-strong)]"
     >
-      <div className="max-w-[1600px] mx-auto flex flex-row justify-between items-center w-full px-3 sm:px-6 h-12 gap-3">
+      <div className="max-w-[1600px] mx-auto flex flex-row justify-between items-center w-full px-3 md:px-6 h-12 gap-2 md:gap-3">
         {/* LEFT SIDE: KAIRO Logo + Wordmark + V2.0 + File + View (+ temporary active timer if running) */}
-        <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
+        <div className="flex items-center gap-1 md:gap-2.5 min-w-0">
           <button
             type="button"
             onClick={() => {
               sound.playClick();
               onOpenHelp?.();
             }}
-            className="flex items-center gap-2 pr-1 py-0.5 rounded-[var(--kairo-radius)] hover:opacity-90 cursor-pointer shrink-0"
+            className="flex items-center gap-1.5 md:gap-2 pr-0.5 md:pr-1 py-0.5 min-h-[40px] md:min-h-0 rounded-[var(--kairo-radius)] hover:opacity-90 cursor-pointer shrink-0"
             title="About KAIRO — Own your time."
           >
-            <span className="sm:hidden">
+            <span className="md:hidden">
               <KairoLogo size={24} />
             </span>
-            <span className="hidden sm:inline-flex">
+            <span className="hidden md:inline-flex">
               <KairoLogo
                 size={24}
                 variant="horizontal"
@@ -215,7 +215,7 @@ export default function RetroMenuBar({
             </span>
           </button>
 
-          <div className="h-5 border-l border-[var(--kairo-border-subtle)] hidden sm:block" />
+          <div className="h-5 border-l border-[var(--kairo-border-subtle)] hidden md:block" />
 
           {/* File Dropdown */}
           <div className="relative">
@@ -224,7 +224,7 @@ export default function RetroMenuBar({
               onClick={() => handleMenuToggle('file')}
               aria-expanded={isFileOpen}
               aria-haspopup="menu"
-              className={`px-2.5 py-1 rounded-[var(--kairo-radius)] transition-colors duration-150 cursor-pointer flex items-center gap-1 font-semibold ${
+              className={`px-2 md:px-2.5 py-1 min-h-[40px] md:min-h-0 rounded-[var(--kairo-radius)] transition-colors duration-150 cursor-pointer flex items-center gap-1 font-semibold ${
                 isFileOpen
                   ? 'bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)]'
                   : 'text-[var(--kairo-fg)] hover:bg-[var(--kairo-elevated)]'
@@ -387,7 +387,7 @@ export default function RetroMenuBar({
               onClick={() => handleMenuToggle('view')}
               aria-expanded={isViewOpen}
               aria-haspopup="menu"
-              className={`px-2.5 py-1 rounded-[var(--kairo-radius)] transition-colors duration-150 cursor-pointer flex items-center gap-1 font-semibold ${
+              className={`px-2 md:px-2.5 py-1 min-h-[40px] md:min-h-0 rounded-[var(--kairo-radius)] transition-colors duration-150 cursor-pointer flex items-center gap-1 font-semibold ${
                 isViewOpen
                   ? 'bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)]'
                   : 'text-[var(--kairo-fg)] hover:bg-[var(--kairo-elevated)]'
@@ -635,29 +635,30 @@ export default function RetroMenuBar({
                   sound.playClick();
                   onOpenAuth?.();
                 }}
-                className="px-2.5 py-1 border border-[var(--kairo-border-subtle)] bg-[var(--kairo-elevated)] hover:border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] flex items-center gap-1.5 cursor-pointer text-[11px]"
+                className="px-2.5 py-1 min-h-[40px] min-w-[40px] md:min-h-0 md:min-w-0 justify-center border border-[var(--kairo-border-subtle)] bg-[var(--kairo-elevated)] hover:border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] flex items-center gap-1.5 cursor-pointer text-[11px]"
                 title={`Signed in as ${sessionUser.email}`}
+                aria-label={`Account status for ${sessionUser.email}`}
               >
-                <span className="w-2 h-2 rounded-full bg-emerald-500 border border-[var(--kairo-border-strong)] shrink-0" />
-                <span className="max-w-[120px] sm:max-w-[160px] truncate font-semibold">
+                <span className="w-2.5 h-2.5 md:w-2 md:h-2 rounded-full bg-emerald-500 border border-[var(--kairo-border-strong)] shrink-0" />
+                <span className="hidden md:inline max-w-[140px] lg:max-w-[160px] truncate font-semibold">
                   {sessionUser.email}
                 </span>
               </button>
               <button
                 type="button"
                 onClick={handleSignOut}
-                className="p-1.5 border border-[var(--kairo-border-subtle)] bg-[var(--kairo-elevated)] hover:bg-[var(--kairo-primary)] hover:text-[var(--kairo-primary-fg)] rounded-[var(--kairo-radius)] cursor-pointer"
+                className="p-1.5 min-h-[40px] min-w-[40px] md:min-h-0 md:min-w-0 flex items-center justify-center border border-[var(--kairo-border-subtle)] bg-[var(--kairo-elevated)] hover:bg-[var(--kairo-primary)] hover:text-[var(--kairo-primary-fg)] rounded-[var(--kairo-radius)] cursor-pointer"
                 title="Sign out"
                 aria-label="Sign out"
               >
-                <LogOut className="w-3.5 h-3.5" />
+                <LogOut className="w-4 h-4 md:w-3.5 md:h-3.5" />
               </button>
             </div>
           ) : (
             <button
               type="button"
               onClick={handleGoogleSignIn}
-              className="px-3 py-1 border-[1.5px] border-[var(--kairo-border-strong)] bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)] hover:bg-[var(--kairo-fg)] hover:text-[var(--kairo-elevated)] rounded-[var(--kairo-radius)] font-mono text-[11px] font-bold shadow-[1px_1px_0px_var(--kairo-border-strong)] transition-colors duration-150 cursor-pointer shrink-0"
+              className="px-3 py-1 min-h-[40px] md:min-h-0 border-[1.5px] border-[var(--kairo-border-strong)] bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)] hover:bg-[var(--kairo-fg)] hover:text-[var(--kairo-elevated)] rounded-[var(--kairo-radius)] font-mono text-[11px] font-bold shadow-[1px_1px_0px_var(--kairo-border-strong)] transition-colors duration-150 cursor-pointer shrink-0"
               title="Sign in with Google via Supabase Authentication"
             >
               Sign In

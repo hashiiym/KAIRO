@@ -189,37 +189,25 @@ export default function CourseDesk({
         setIsLoading(true);
       }
       try {
-        let userId = null;
         if (supabase) {
           const {
-            data: { session },
-          } = await supabase.auth.getSession();
-          userId = session?.user?.id || null;
+            data: { user },
+            error: userError,
+          } = await supabase.auth.getUser();
 
-          let query = supabase
-            .from('syllabus')
-            .select('*')
-            .order('sort_order', { ascending: true });
-          if (userId) query = query.eq('user_id', userId);
-
-          let { data, error } = await query;
-          if (error) {
-            let fallbackQuery = supabase
+          if (!userError && user?.id) {
+            const { data, error } = await supabase
               .from('syllabus')
               .select('*')
-              .order('subject', { ascending: true })
-              .order('module_name', { ascending: true });
-            if (userId) fallbackQuery = fallbackQuery.eq('user_id', userId);
-            const fallbackRes = await fallbackQuery;
-            data = fallbackRes.data;
-            error = fallbackRes.error;
-          }
+              .eq('user_id', user.id)
+              .order('sort_order', { ascending: true });
 
-          if (!error && Array.isArray(data) && data.length > 0) {
-            if (!isMounted) return;
-            updateSyllabusItems(data);
-            setIsLoading(false);
-            return;
+            if (!error && Array.isArray(data)) {
+              if (!isMounted) return;
+              updateSyllabusItems(data);
+              setIsLoading(false);
+              return;
+            }
           }
         }
 
@@ -253,8 +241,17 @@ export default function CourseDesk({
 
     loadSyllabus();
 
+    let authSubscription = null;
+    if (supabase) {
+      const { data } = supabase.auth.onAuthStateChange(() => {
+        loadSyllabus();
+      });
+      authSubscription = data?.subscription || null;
+    }
+
     return () => {
       isMounted = false;
+      authSubscription?.unsubscribe();
     };
   }, []);
 
@@ -1017,15 +1014,17 @@ export default function CourseDesk({
               <span>{isTheatreMode ? 'Exit Theatre' : 'Theatre'}</span>
             </RetroButton>
           </div>
-          <RetroButton
-            variant="secondary"
-            size="xs"
-            onClick={() => setShowAutoScheduler(true)}
-            title="Auto-schedule unlearned topics"
-          >
-            <Calendar className="w-3 h-3" />
-            <span className="hidden sm:inline">Auto-Schedule</span>
-          </RetroButton>
+          <div className="hidden md:inline-flex">
+            <RetroButton
+              variant="secondary"
+              size="xs"
+              onClick={() => setShowAutoScheduler(true)}
+              title="Auto-schedule unlearned topics"
+            >
+              <Calendar className="w-3 h-3" />
+              <span>Auto-Schedule</span>
+            </RetroButton>
+          </div>
           <RetroButton variant="secondary" size="xs" onClick={handleBackToLobby}>
             <ArrowLeft className="w-3 h-3" />
             <span>Lobby</span>
@@ -1055,28 +1054,6 @@ export default function CourseDesk({
           </div>
         )}
 
-        {/* Mobile & Tablet Collapsible Topic Index Toggle */}
-        <div className="lg:hidden flex items-center justify-between gap-2">
-          <RetroButton
-            variant="secondary"
-            size="sm"
-            onClick={() => setMobileSidebarOpen((v) => !v)}
-            className="w-full justify-between"
-          >
-            <span className="flex items-center gap-2">
-              <List className="w-4 h-4" />
-              <span>Course Outline ({activeTopicIndex >= 0 ? `${activeTopicIndex + 1}/${linearTopics.length}` : ''})</span>
-            </span>
-            {mobileSidebarOpen ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
-          </RetroButton>
-        </div>
-
-        {mobileSidebarOpen && (
-          <aside className="lg:hidden border border-[var(--kairo-border-strong)] bg-[var(--kairo-elevated)] rounded-[var(--kairo-radius)] flex flex-col max-h-[380px] min-h-0 overflow-hidden">
-            {renderSidebarContent()}
-          </aside>
-        )}
-
         {/* Desktop Split Layout (Sidebar optional/collapsible without unmounting iframe) */}
         <div className="flex flex-col lg:flex-row gap-4 lg:gap-5 items-start min-w-0">
           {/* LEFT SIDEBAR (~29%) */}
@@ -1089,12 +1066,12 @@ export default function CourseDesk({
           {/* MAIN LECTURE AREA */}
           <section className="w-full lg:flex-1 min-w-0 min-h-0">
             <div
-              className={`kairo-player-shell space-y-2 ${
+              className={`kairo-player-shell flex flex-col space-y-2 ${
                 isTheatreMode ? 'kairo-player-shell--theatre' : ''
               }`}
             >
-              {/* Compact Unbordered Lecture Heading */}
-              <div className="px-0.5 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 min-w-0">
+              {/* Compact Unbordered Lecture Heading (below video on mobile, above video on md+) */}
+              <div className="order-2 md:order-1 px-0.5 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 min-w-0">
                 <div className="min-w-0 flex-1">
                   <div className="text-[11px] font-mono text-[var(--kairo-muted)] truncate">
                     {activeTopic?.module_name || 'Module'}
@@ -1110,10 +1087,10 @@ export default function CourseDesk({
                 )}
               </div>
 
-              {/* Responsive 16:9 YouTube Player Stage (identical dimensions across loading/video/error) */}
+              {/* Responsive 16:9 YouTube Player Stage (pinned at top on mobile <768px) */}
               <div
                 data-testid="classroom-player-box"
-                className="kairo-player-stage border-2 border-[var(--kairo-border-strong)] bg-[#1B1B1B] rounded-[var(--kairo-radius)] shadow-[var(--kairo-shadow)] overflow-hidden"
+                className="order-1 md:order-2 kairo-player-stage border-2 border-[var(--kairo-border-strong)] bg-[#1B1B1B] rounded-[var(--kairo-radius)] shadow-[var(--kairo-shadow)] overflow-hidden"
               >
                 {isFetchingVideo ? (
                   <div className="absolute inset-0 flex items-center justify-center p-4 sm:p-6 overflow-y-auto">
@@ -1161,9 +1138,80 @@ export default function CourseDesk({
                 )}
               </div>
 
-              {/* Player Control Bar (aligned exactly to video width) */}
-              <div className="border border-[var(--kairo-border-subtle)] bg-[var(--kairo-elevated)] rounded-[var(--kairo-radius)] px-2.5 py-2 space-y-2">
-                <div className="flex flex-wrap items-center justify-between gap-1.5">
+              {/* Player Control Bar */}
+              <div className="order-3 border border-[var(--kairo-border-subtle)] bg-[var(--kairo-elevated)] rounded-[var(--kairo-radius)] px-2.5 py-2 space-y-2">
+                {/* Mobile 2-Row Grid Control Bar (< 768px) */}
+                <div className="md:hidden space-y-2">
+                  {/* Row 1: [ < Prev ] [ ✓ Complete & Next ] [ Next > ] */}
+                  <div className="grid grid-cols-[auto_1fr_auto] gap-1.5 items-stretch">
+                    <RetroButton
+                      variant="secondary"
+                      size="sm"
+                      className="px-2.5 text-xs"
+                      onClick={handlePrevTopic}
+                      disabled={activeTopicIndex <= 0}
+                    >
+                      &lt; Prev
+                    </RetroButton>
+                    <RetroButton
+                      variant="accent"
+                      size="sm"
+                      className="w-full px-2 text-xs"
+                      onClick={handleCompleteAndNext}
+                      disabled={!activeTopic}
+                    >
+                      <Check className="w-3.5 h-3.5 shrink-0" />
+                      <span>Complete &amp; Next</span>
+                    </RetroButton>
+                    <RetroButton
+                      variant="secondary"
+                      size="sm"
+                      className="px-2.5 text-xs"
+                      onClick={handleNextTopic}
+                      disabled={activeTopicIndex < 0 || activeTopicIndex >= linearTopics.length - 1}
+                    >
+                      Next &gt;
+                    </RetroButton>
+                  </div>
+
+                  {/* Row 2: [ Swap Video ] [ Video Settings ] [ Auto-Schedule ] */}
+                  <div className="grid grid-cols-3 gap-1.5 items-stretch">
+                    <RetroButton
+                      variant="secondary"
+                      size="sm"
+                      className="w-full px-1.5 text-[11px]"
+                      onClick={handleSwapVideo}
+                      disabled={!activeTopic || altVideoList.length === 0}
+                    >
+                      <RefreshCw className="w-3 h-3 shrink-0" />
+                      <span className="truncate">
+                        Swap {altVideoList.length > 0 ? `(${altVideoList.length})` : ''}
+                      </span>
+                    </RetroButton>
+                    <RetroButton
+                      variant="secondary"
+                      size="sm"
+                      className="w-full px-1.5 text-[11px]"
+                      onClick={() => setShowVideoSettings((v) => !v)}
+                      aria-expanded={showVideoSettings}
+                    >
+                      <SlidersHorizontal className="w-3 h-3 shrink-0" />
+                      <span className="truncate">Settings</span>
+                    </RetroButton>
+                    <RetroButton
+                      variant="secondary"
+                      size="sm"
+                      className="w-full px-1.5 text-[11px]"
+                      onClick={() => setShowAutoScheduler(true)}
+                    >
+                      <Calendar className="w-3 h-3 shrink-0" />
+                      <span className="truncate">Schedule</span>
+                    </RetroButton>
+                  </div>
+                </div>
+
+                {/* Desktop 1-Row Control Bar (>= 768px, unchanged layout) */}
+                <div className="hidden md:flex flex-wrap items-center justify-between gap-1.5">
                   <div className="flex items-center gap-1.5">
                     <RetroButton
                       variant="secondary"
@@ -1243,7 +1291,7 @@ export default function CourseDesk({
                       value={customUrlInput}
                       onChange={(e) => setCustomUrlInput(e.target.value)}
                       placeholder="https://www.youtube.com/watch?v=... or https://youtu.be/..."
-                      className="flex-1 border border-[var(--kairo-border-subtle)] focus:border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] px-2.5 py-1.5 text-xs font-mono bg-[var(--kairo-surface)] text-[var(--kairo-fg)] outline-none"
+                      className="flex-1 min-h-[40px] md:min-h-0 border border-[var(--kairo-border-subtle)] focus:border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] px-2.5 py-1.5 text-base md:text-xs font-mono bg-[var(--kairo-surface)] text-[var(--kairo-fg)] outline-none"
                     />
                     <RetroButton type="submit" variant="primary" size="sm">
                       Save Video
@@ -1253,6 +1301,32 @@ export default function CourseDesk({
               </div>
             </div>
           </section>
+        </div>
+
+        {/* Mobile & Tablet Collapsible Outline Drawer (below video & controls on < lg, collapsed by default) */}
+        <div className="lg:hidden space-y-2">
+          <RetroButton
+            variant="secondary"
+            size="sm"
+            onClick={() => setMobileSidebarOpen((v) => !v)}
+            className="w-full justify-between"
+            aria-expanded={mobileSidebarOpen}
+          >
+            <span className="flex items-center gap-2">
+              <List className="w-4 h-4" />
+              <span>
+                {mobileSidebarOpen ? 'Hide Outline' : 'Show Outline'} (
+                {activeTopicIndex >= 0 ? `${activeTopicIndex + 1}/${linearTopics.length}` : ''})
+              </span>
+            </span>
+            {mobileSidebarOpen ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+          </RetroButton>
+
+          {mobileSidebarOpen && (
+            <aside className="border border-[var(--kairo-border-strong)] bg-[var(--kairo-elevated)] rounded-[var(--kairo-radius)] flex flex-col max-h-[380px] min-h-0 overflow-hidden">
+              {renderSidebarContent()}
+            </aside>
+          )}
         </div>
       </div>
 

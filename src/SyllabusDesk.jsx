@@ -20,6 +20,7 @@ import ProgressBar from './components/ui/ProgressBar';
 import RetroButton from './components/ui/RetroButton';
 import DropdownMenu from './components/ui/DropdownMenu';
 import EmptyState from './components/ui/EmptyState';
+import { generateUuid, parseCsv, parseSyllabusCsvRecords } from './utils/csv';
 
 export const INITIAL_SYLLABUS = [
   {
@@ -122,6 +123,7 @@ export default function SyllabusDesk({
   const [searchQuery, setSearchQuery] = useState('');
   const [filterMode, setFilterMode] = useState('ALL');
   const [feedbackMessage, setFeedbackMessage] = useState('');
+  const [errorMessage, setErrorMessage] = useState('');
   const [collapsedSubjects, setCollapsedSubjects] = useState({});
   const [collapsedModules, setCollapsedModules] = useState({});
   const [showAddForm, setShowAddForm] = useState(false);
@@ -150,64 +152,88 @@ export default function SyllabusDesk({
     }
   };
 
-  useEffect(() => {
-    if (!isOpen && !embedded) return;
+  const fetchSyllabus = async () => {
+    if (!syllabusItemsRef.current?.length) setIsLoading(true);
+    try {
+      if (supabase) {
+        const {
+          data: { user },
+          error: userError,
+        } = await supabase.auth.getUser();
 
-    const fetchSyllabus = async () => {
-      if (!syllabusItemsRef.current?.length) setIsLoading(true);
-      try {
-        let userId = authUser?.id;
-        if (supabase && !userId) {
-          const {
-            data: { session },
-          } = await supabase.auth.getSession();
-          userId = session?.user?.id;
-          setAuthUser(session?.user || null);
+        if (userError && userError.name !== 'AuthSessionMissingError') {
+          setErrorMessage(`Supabase auth error: ${userError.message}`);
         }
 
-        if (supabase) {
-          let query = supabase
+        if (user?.id) {
+          setAuthUser(user);
+          const { data, error } = await supabase
             .from('syllabus')
             .select('*')
-            .order('subject', { ascending: true })
-            .order('module_name', { ascending: true });
+            .eq('user_id', user.id)
+            .order('sort_order', { ascending: true });
 
-          if (userId) query = query.eq('user_id', userId);
-
-          const { data, error } = await query;
-          if (!error && Array.isArray(data) && data.length > 0) {
+          if (error) {
+            setErrorMessage(`Failed to load syllabus from Supabase: ${error.message}`);
+          } else if (Array.isArray(data)) {
+            setErrorMessage('');
             updateLocalAndState(data);
             setIsLoading(false);
             return;
           }
+        } else {
+          setAuthUser(null);
         }
-
-        if (externalSyllabusItems && externalSyllabusItems.length > 0) {
-          setIsLoading(false);
-          return;
-        }
-
-        const saved = localStorage.getItem(LOCAL_STORAGE_KEY);
-        if (saved) {
-          try {
-            const parsed = JSON.parse(saved);
-            if (Array.isArray(parsed) && parsed.length > 0) {
-              updateLocalAndState(parsed);
-              setIsLoading(false);
-              return;
-            }
-          } catch {}
-        }
-
-        updateLocalAndState(INITIAL_SYLLABUS);
-      } catch (err) {
-        console.warn('Syllabus load error:', err);
-      } finally {
-        setIsLoading(false);
       }
-    };
+
+      if (externalSyllabusItems && externalSyllabusItems.length > 0) {
+        setIsLoading(false);
+        return;
+      }
+
+      const saved = localStorage.getItem(LOCAL_STORAGE_KEY);
+      if (saved) {
+        try {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            updateLocalAndState(parsed);
+            setIsLoading(false);
+            return;
+          }
+        } catch {}
+      }
+
+      updateLocalAndState(INITIAL_SYLLABUS);
+    } catch (err) {
+      console.warn('Syllabus load error:', err);
+      setErrorMessage(err?.message || 'Error loading syllabus.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!isOpen && !embedded) return;
 
     fetchSyllabus();
+
+    let authSubscription = null;
+    if (supabase) {
+      const { data } = supabase.auth.onAuthStateChange((event) => {
+        if (event === 'SIGNED_OUT') {
+          setAuthUser(null);
+          try {
+            localStorage.removeItem(LOCAL_STORAGE_KEY);
+          } catch {}
+        }
+        fetchSyllabus();
+      });
+      authSubscription = data?.subscription || null;
+    }
+
+    return () => {
+      authSubscription?.unsubscribe();
+    };
   }, [isOpen, embedded]);
 
   useEffect(() => {
@@ -314,18 +340,11 @@ export default function SyllabusDesk({
   const handleCsvImport = async (e) => {
     const file = e?.target?.files?.[0];
     if (!file) return;
+    e.target.value = '';
 
     sound.playAdd();
-
-    let userId = authUser?.id;
-    if (supabase && !userId) {
-      try {
-        const {
-          data: { session },
-        } = await supabase.auth.getSession();
-        userId = session?.user?.id;
-      } catch {}
-    }
+    setErrorMessage('');
+    setFeedbackMessage('');
 
     const reader = new FileReader();
     reader.onload = async (event) => {
@@ -333,94 +352,92 @@ export default function SyllabusDesk({
         const text = event.target?.result;
         if (!text || typeof text !== 'string') return;
 
-        const lines = text
-          .split(/\r\n|\n|\r/)
-          .map((l) => l.trim())
-          .filter(Boolean);
-        if (lines.length === 0) {
-          setFeedbackMessage('CSV file is empty.');
+        const parsedRows = parseCsv(text);
+        if (parsedRows.length === 0) {
+          setErrorMessage('CSV file is empty.');
           return;
         }
 
-        let subjectIdx = 0;
-        let moduleIdx = 1;
-        let topicIdx = 2;
+        if (!supabase) {
+          setErrorMessage('Supabase is not configured. Cannot sync CSV rows to cloud.');
+          return;
+        }
 
-        const headerCols = lines[0]
-          .split(',')
-          .map((c) => c.trim().toLowerCase().replace(/^["']|["']$/g, ''));
-        const hasHeader = headerCols.some(
-          (c) => c.includes('subj') || c.includes('mod') || c.includes('top')
+        const {
+          data: { user },
+          error: userError,
+        } = await supabase.auth.getUser();
+
+        if (userError) {
+          setErrorMessage(`Authentication error: ${userError.message}`);
+          return;
+        }
+        if (!user?.id) {
+          setErrorMessage('Sign in first before importing a syllabus CSV to Supabase cloud sync.');
+          return;
+        }
+        setAuthUser(user);
+
+        const currentItems = syllabusItemsRef.current || [];
+        const maxOrder = currentItems.reduce(
+          (max, item) =>
+            typeof item.sort_order === 'number' && Number.isFinite(item.sort_order)
+              ? Math.max(max, item.sort_order)
+              : max,
+          0
         );
 
-        if (hasHeader) {
-          const sIdx = headerCols.findIndex((c) => c.includes('subj') || c.includes('course'));
-          const mIdx = headerCols.findIndex(
-            (c) => c.includes('mod') || c.includes('unit') || c.includes('chap')
-          );
-          const tIdx = headerCols.findIndex(
-            (c) => c.includes('top') || c.includes('title') || c.includes('lesson')
-          );
+        const parsedRecords = parseSyllabusCsvRecords(text, {
+          userId: user.id,
+          startingOrder: Math.max(maxOrder + 1, currentItems.length + 1),
+        });
 
-          if (sIdx !== -1) subjectIdx = sIdx;
-          if (mIdx !== -1) moduleIdx = mIdx;
-          if (tIdx !== -1) topicIdx = tIdx;
+        if (parsedRecords.length === 0) {
+          setErrorMessage('No valid topics parsed from CSV. Expected: Subject, Module, Topic.');
+          return;
         }
 
-        const newRecords = [];
-        const startIndex = hasHeader ? 1 : 0;
+        const rows = parsedRecords.map((row) => ({
+          ...row,
+          user_id: user.id,
+          scheduled_date: row.scheduled_date === '' ? null : (row.scheduled_date ?? null),
+          video_id: row.video_id === '' ? null : (row.video_id ?? null),
+        }));
 
-        for (let i = startIndex; i < lines.length; i++) {
-          const cols = lines[i].split(',').map((c) => c.trim().replace(/^["']|["']$/g, ''));
-          if (cols.length < 2) continue;
+        const { data: insertedRows, error: insertError } = await supabase
+          .from('syllabus')
+          .insert(rows)
+          .select();
 
-          const rawSubject = cols[subjectIdx] || 'GENERAL STUDIES';
-          const rawModule = cols[moduleIdx] || 'Module 1: Fundamentals';
-          const rawTopic = cols[topicIdx] || (cols.length > 2 ? cols[2] : cols[1]);
-          if (!rawTopic || !rawTopic.trim()) continue;
-
-          newRecords.push({
-            id: 'syl-' + Date.now() + '-' + i + '-' + Math.random().toString(36).substr(2, 4),
-            user_id: userId || null,
-            subject: rawSubject.trim().toUpperCase(),
-            module_name: rawModule.trim(),
-            topic: rawTopic.trim(),
-            is_learned: false,
-            is_revised: false,
-          });
+        if (insertError) {
+          console.error('Supabase syllabus import error:', insertError);
+          setErrorMessage(`Supabase syllabus insert failed: ${insertError.message}`);
+          return;
         }
 
-        if (newRecords.length > 0) {
-          sound.playComplete();
+        sound.playComplete();
 
-          if (supabase) {
-            try {
-              const { error } = await supabase.from('syllabus').insert(newRecords);
-              if (error) console.error('Supabase syllabus import error:', error);
-            } catch (err) {
-              console.error('Failed to insert syllabus records:', err);
-            }
-          }
+        const { data: syncedRows, error: fetchError } = await supabase
+          .from('syllabus')
+          .select('*')
+          .eq('user_id', user.id)
+          .order('sort_order', { ascending: true });
 
-          const existingKeys = new Set(
-            syllabusItems.map((s) => `${s.subject}|${s.module_name}|${s.topic}`.toLowerCase())
-          );
-          const uniqueNew = newRecords.filter(
-            (r) => !existingKeys.has(`${r.subject}|${r.module_name}|${r.topic}`.toLowerCase())
-          );
-
-          updateLocalAndState([...syllabusItems, ...(uniqueNew.length > 0 ? uniqueNew : newRecords)]);
-          const subjectCount = new Set(newRecords.map((r) => r.subject)).size;
-          setFeedbackMessage(
-            `Imported ${newRecords.length} topics across ${subjectCount} subjects.`
-          );
-          setTimeout(() => setFeedbackMessage(''), 6000);
+        if (!fetchError && Array.isArray(syncedRows)) {
+          updateLocalAndState(syncedRows);
         } else {
-          setFeedbackMessage('No valid topics parsed from CSV. Expected: Subject, Module, Topic.');
+          const appliedRows = Array.isArray(insertedRows) && insertedRows.length > 0 ? insertedRows : rows;
+          updateLocalAndState([...currentItems, ...appliedRows]);
         }
+
+        const subjectCount = new Set(rows.map((r) => r.subject)).size;
+        setFeedbackMessage(
+          `Synced ${rows.length} topics across ${subjectCount} subjects to Supabase.`
+        );
+        setTimeout(() => setFeedbackMessage(''), 6000);
       } catch (err) {
-        console.error('CSV Parsing error:', err);
-        setFeedbackMessage('Error parsing syllabus CSV file format.');
+        console.error('CSV Import error:', err);
+        setErrorMessage(err?.message || 'Error importing syllabus CSV to Supabase.');
       }
     };
 
@@ -432,36 +449,53 @@ export default function SyllabusDesk({
     if (!newTopic.trim()) return;
 
     sound.playAdd();
+    setErrorMessage('');
 
-    let userId = authUser?.id;
-    if (supabase && !userId) {
-      try {
-        const {
-          data: { session },
-        } = await supabase.auth.getSession();
-        userId = session?.user?.id;
-      } catch {}
+    const currentItems = syllabusItemsRef.current || [];
+    const maxOrder = currentItems.reduce(
+      (max, item) =>
+        typeof item.sort_order === 'number' && Number.isFinite(item.sort_order)
+          ? Math.max(max, item.sort_order)
+          : max,
+      0
+    );
+
+    let user = authUser;
+    if (supabase) {
+      const {
+        data: { user: freshUser },
+        error: userError,
+      } = await supabase.auth.getUser();
+      if (userError && userError.name !== 'AuthSessionMissingError') {
+        setErrorMessage(`Authentication error: ${userError.message}`);
+        return;
+      }
+      user = freshUser || null;
     }
 
     const newRecord = {
-      id: 'syl-' + Date.now() + '-' + Math.random().toString(36).substr(2, 4),
-      user_id: userId || null,
+      id: generateUuid(),
+      user_id: user?.id || null,
       subject: (newSubject.trim() || 'GENERAL STUDIES').toUpperCase(),
       module_name: newModule.trim() || 'Module 1: Core Concepts',
       topic: newTopic.trim(),
+      sort_order: Math.max(maxOrder + 1, currentItems.length + 1),
       is_learned: false,
       is_revised: false,
+      scheduled_date: null,
+      video_id: null,
     };
 
-    if (supabase) {
-      try {
-        await supabase.from('syllabus').insert([newRecord]);
-      } catch (err) {
-        console.error('Supabase topic insert error:', err);
+    if (supabase && user?.id) {
+      const { error: insertError } = await supabase.from('syllabus').insert([newRecord]);
+      if (insertError) {
+        console.error('Supabase topic insert error:', insertError);
+        setErrorMessage(`Supabase topic insert failed: ${insertError.message}`);
+        return;
       }
     }
 
-    updateLocalAndState([...syllabusItems, newRecord]);
+    updateLocalAndState([...currentItems, newRecord]);
     setNewTopic('');
     setFeedbackMessage(`Added "${newRecord.topic}" under ${newRecord.subject}.`);
     setTimeout(() => setFeedbackMessage(''), 4000);
@@ -492,13 +526,18 @@ Database Systems,Module 1: Normalization,Lossless Decomposition and Dependency P
     if (!confirmed) return;
 
     sound.playDelete();
+    setErrorMessage('');
 
-    let userId = authUser?.id;
-    if (supabase && userId) {
-      try {
-        await supabase.from('syllabus').delete().eq('user_id', userId);
-      } catch (err) {
-        console.error('Supabase wipe error:', err);
+    if (supabase) {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      if (user?.id) {
+        const { error } = await supabase.from('syllabus').delete().eq('user_id', user.id);
+        if (error) {
+          setErrorMessage(`Supabase wipe error: ${error.message}`);
+          return;
+        }
       }
     }
 
@@ -657,6 +696,22 @@ Database Systems,Module 1: Normalization,Lossless Decomposition and Dependency P
       />
 
       <div className="space-y-4 font-mono text-xs">
+        {errorMessage && (
+          <div
+            role="alert"
+            className="px-3 py-2 border-2 border-[var(--kairo-border-strong)] bg-[var(--kairo-danger)] text-white rounded-[var(--kairo-radius)] text-xs font-semibold flex items-center justify-between gap-2"
+          >
+            <span className="break-words">{errorMessage}</span>
+            <button
+              type="button"
+              onClick={() => setErrorMessage('')}
+              className="underline text-[11px] cursor-pointer shrink-0"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
         {feedbackMessage && (
           <div className="px-3 py-2 border border-[var(--kairo-border-strong)] bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)] rounded-[var(--kairo-radius)] text-xs font-semibold flex items-center justify-between gap-2">
             <span>{feedbackMessage}</span>

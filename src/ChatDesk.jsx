@@ -21,29 +21,21 @@ function sortSyllabusRows(rows) {
 }
 
 async function loadAllSyllabusRows() {
-  let userId = null;
   if (supabase) {
     try {
       const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      userId = session?.user?.id || null;
-
-      let query = supabase
-        .from('syllabus')
-        .select('id, subject, module_name, topic, is_learned, is_revised, scheduled_date, video_id, sort_order');
-      if (userId) query = query.eq('user_id', userId);
-
-      let { data, error } = await query;
-      if (error) {
-        let fallback = supabase.from('syllabus').select('*');
-        if (userId) fallback = fallback.eq('user_id', userId);
-        const fbRes = await fallback;
-        data = fbRes.data;
-        error = fbRes.error;
-      }
-      if (!error && Array.isArray(data) && data.length > 0) {
-        return data;
+        data: { user },
+        error: userError,
+      } = await supabase.auth.getUser();
+      if (!userError && user?.id) {
+        const { data, error } = await supabase
+          .from('syllabus')
+          .select('*')
+          .eq('user_id', user.id)
+          .order('sort_order', { ascending: true });
+        if (!error && Array.isArray(data)) {
+          return data;
+        }
       }
     } catch (err) {
       console.warn('ChatDesk Supabase syllabus read warning:', err);
@@ -702,7 +694,7 @@ export default function ChatDesk({ isOpen, onClose, setTasks }) {
 
   return (
     <div
-      className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-0 sm:p-4 backdrop-blur-[1px]"
+      className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-0 md:p-4 backdrop-blur-[1px]"
       role="dialog"
       aria-modal="true"
       aria-label="KAIRO AI Terminal"
@@ -710,7 +702,7 @@ export default function ChatDesk({ isOpen, onClose, setTasks }) {
         if (e.target === e.currentTarget) onClose?.();
       }}
     >
-      <div className="w-full h-full sm:h-[88vh] sm:max-h-[780px] sm:max-w-3xl flex flex-col font-mono shadow-[8px_8px_0px_#1B1B1B] border-2 border-[#1B1B1B] bg-[#1B1B1B] text-[#F7F0E8] rounded-none sm:rounded-[3px] overflow-hidden">
+      <div className="w-full h-[100dvh] md:h-[88vh] md:max-h-[780px] md:max-w-3xl flex flex-col font-mono shadow-none md:shadow-[8px_8px_0px_#1B1B1B] border-0 md:border-2 md:border-[#1B1B1B] bg-[#1B1B1B] text-[#F7F0E8] rounded-none md:rounded-[3px] overflow-hidden">
         {/* Terminal Header Bar */}
         <div className="border-b border-[#3A3A3A] bg-[#1B1B1B] text-[#F7F0E8] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 select-none">
           <div className="flex items-center gap-2.5">
@@ -733,7 +725,7 @@ export default function ChatDesk({ isOpen, onClose, setTasks }) {
                   sound.playClick();
                   setPreferredProvider('gemini');
                 }}
-                className={`px-2 py-1 cursor-pointer transition-colors duration-150 ${
+                className={`min-h-[36px] md:min-h-0 px-2 py-1 cursor-pointer transition-colors duration-150 ${
                   preferredProvider === 'gemini'
                     ? 'bg-[#4B607F] text-white font-bold'
                     : 'text-[#C7B8AA] hover:text-white'
@@ -747,7 +739,7 @@ export default function ChatDesk({ isOpen, onClose, setTasks }) {
                   sound.playClick();
                   setPreferredProvider('groq');
                 }}
-                className={`px-2 py-1 cursor-pointer transition-colors duration-150 ${
+                className={`min-h-[36px] md:min-h-0 px-2 py-1 cursor-pointer transition-colors duration-150 ${
                   preferredProvider === 'groq'
                     ? 'bg-[#4B607F] text-white font-bold'
                     : 'text-[#C7B8AA] hover:text-white'
@@ -760,7 +752,7 @@ export default function ChatDesk({ isOpen, onClose, setTasks }) {
             <button
               type="button"
               onClick={handleClearHistory}
-              className="px-2 py-1 border border-[#3A3A3A] bg-[#282828] hover:border-[#F7F0E8] text-[11px] rounded-[2px] flex items-center gap-1 cursor-pointer"
+              className="min-h-[36px] md:min-h-0 px-2 py-1 border border-[#3A3A3A] bg-[#282828] hover:border-[#F7F0E8] text-[11px] rounded-[2px] flex items-center gap-1 cursor-pointer"
               title="Clear conversation"
               aria-label="Clear conversation"
             >
@@ -774,7 +766,7 @@ export default function ChatDesk({ isOpen, onClose, setTasks }) {
                 sound.playClick();
                 onClose?.();
               }}
-              className="w-7 h-7 bg-[#282828] text-[#F7F0E8] hover:bg-[#F3701E] hover:text-[#1B1B1B] border border-[#3A3A3A] rounded-[2px] flex items-center justify-center font-bold text-sm cursor-pointer transition-colors duration-150"
+              className="w-9 h-9 md:w-7 md:h-7 bg-[#282828] text-[#F7F0E8] hover:bg-[#F3701E] hover:text-[#1B1B1B] border border-[#3A3A3A] rounded-[2px] flex items-center justify-center font-bold text-sm cursor-pointer transition-colors duration-150"
               title="Close Terminal Overlay"
               aria-label="Close AI Terminal"
             >
@@ -957,13 +949,13 @@ export default function ChatDesk({ isOpen, onClose, setTasks }) {
             }
             disabled={isLoading}
             aria-label="Message KAIRO AI"
-            className="flex-1 resize-none bg-[#FFF9F2] text-[#1B1B1B] font-sans text-sm py-2 px-3 border border-[#C7B8AA] focus:border-[#1B1B1B] rounded-[3px] outline-none placeholder:text-[#6B6259]"
+            className="flex-1 resize-none bg-[#FFF9F2] text-[#1B1B1B] font-sans text-base md:text-sm py-2 px-3 border border-[#C7B8AA] focus:border-[#1B1B1B] rounded-[3px] outline-none placeholder:text-[#6B6259]"
           />
 
           <button
             type="submit"
             disabled={!inputText.trim() || isLoading}
-            className="h-10 px-4 border-[1.5px] border-[#1B1B1B] bg-[#F3701E] text-[#1B1B1B] hover:brightness-95 disabled:opacity-40 font-mono font-bold text-xs rounded-[3px] flex items-center gap-1.5 shadow-[2px_2px_0px_#1B1B1B] cursor-pointer shrink-0 transition-all duration-150"
+            className="min-h-[40px] h-10 px-4 border-[1.5px] border-[#1B1B1B] bg-[#F3701E] text-[#1B1B1B] hover:brightness-95 disabled:opacity-40 font-mono font-bold text-xs rounded-[3px] flex items-center gap-1.5 shadow-[2px_2px_0px_#1B1B1B] cursor-pointer shrink-0 transition-all duration-150"
           >
             <span>Send</span>
             <Send className="w-3.5 h-3.5" />

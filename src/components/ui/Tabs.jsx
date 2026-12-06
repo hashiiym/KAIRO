@@ -23,7 +23,7 @@ export default function Tabs({ items = [], value, onChange, className = '', size
               sound.playClick();
               onChange?.(item.id);
             }}
-            className={`${padCls} font-mono font-semibold transition-colors duration-150 cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
+            className={`${padCls} min-h-[40px] md:min-h-0 font-mono font-semibold transition-colors duration-150 cursor-pointer flex items-center justify-center gap-1.5 whitespace-nowrap ${
               isActive
                 ? 'bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)]'
                 : 'text-[var(--kairo-fg)] hover:bg-[var(--kairo-bg)]'

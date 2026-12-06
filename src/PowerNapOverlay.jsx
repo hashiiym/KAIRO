@@ -257,13 +257,19 @@ export default function PowerNapOverlay({ isOpen, onClose, onStatusChange }) {
     <div
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-[70] bg-black/55 backdrop-blur-[1px] flex items-center justify-center p-3 font-mono select-none"
+      className="fixed inset-0 z-[70] bg-black/55 backdrop-blur-[1px] flex items-center justify-center p-0 md:p-3 font-mono select-none"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose?.();
       }}
     >
-      <div className="w-full max-w-sm">
-        <RetroWindow title="POWER NAP TIMER" subtitle="ALARM" icon="💤" onClose={onClose}>
+      <div className="w-full h-[100dvh] md:h-auto md:max-w-sm flex flex-col">
+        <RetroWindow
+          title="POWER NAP TIMER"
+          subtitle="ALARM"
+          icon="💤"
+          onClose={onClose}
+          className="flex-1 md:flex-none rounded-none md:rounded-[var(--kairo-radius)] border-0 md:border-2"
+        >
           <div className="space-y-4">
             <p className="text-xs text-[var(--kairo-muted)]">
               Set a distraction-free nap countdown. A looping alert sounds when time expires.
@@ -296,7 +302,7 @@ export default function PowerNapOverlay({ isOpen, onClose, onStatusChange }) {
                   value={napMinutes}
                   onChange={handleNapMinutesChange}
                   aria-label="Nap duration in minutes"
-                  className="border border-[var(--kairo-border-strong)] bg-[var(--kairo-elevated)] text-[var(--kairo-fg)] rounded-[var(--kairo-radius)] text-center font-mono text-lg font-bold w-20 py-1 outline-none"
+                  className="min-h-[40px] md:min-h-0 border border-[var(--kairo-border-strong)] bg-[var(--kairo-elevated)] text-[var(--kairo-fg)] rounded-[var(--kairo-radius)] text-center font-mono text-lg font-bold w-20 py-1 outline-none"
                 />
                 <span className="text-xs text-[var(--kairo-muted)]">min</span>
               </div>
@@ -325,7 +331,7 @@ export default function PowerNapOverlay({ isOpen, onClose, onStatusChange }) {
                     setNapMinutes(m);
                     setTimeLeft(m * 60);
                   }}
-                  className={`border px-2.5 py-1 text-xs font-semibold rounded-[var(--kairo-radius)] cursor-pointer ${
+                  className={`min-h-[40px] md:min-h-0 border px-2.5 py-1 text-xs font-semibold rounded-[var(--kairo-radius)] cursor-pointer ${
                     napMinutes === m
                       ? 'bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)] border-[var(--kairo-border-strong)]'
                       : 'bg-[var(--kairo-elevated)] text-[var(--kairo-fg)] border-[var(--kairo-border-subtle)]'
