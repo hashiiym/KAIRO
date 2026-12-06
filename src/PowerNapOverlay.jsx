@@ -55,12 +55,20 @@ function formatTime(seconds) {
   return `${m}:${s}`;
 }
 
-export default function PowerNapOverlay({ isOpen, onClose }) {
+export default function PowerNapOverlay({ isOpen, onClose, onStatusChange }) {
   const [napMinutes, setNapMinutes] = useState(10);
   const [timeLeft, setTimeLeft] = useState(10 * 60);
   const [isActive, setIsActive] = useState(false);
   const [isRinging, setIsRinging] = useState(false);
   const [flashOn, setFlashOn] = useState(false);
+
+  useEffect(() => {
+    onStatusChange?.({
+      isActive,
+      isRinging,
+      timeStr: formatTime(timeLeft),
+    });
+  }, [isActive, isRinging, timeLeft, onStatusChange]);
 
   const intervalRef = useRef(null);
   const flashRef = useRef(null);
@@ -156,7 +164,7 @@ export default function PowerNapOverlay({ isOpen, onClose }) {
     setTimeLeft(val * 60);
   }
 
-  if (!isOpen) return null;
+  if (!isOpen && !isRinging) return null;
 
   if (isRinging) {
     return (
@@ -222,6 +230,16 @@ export default function PowerNapOverlay({ isOpen, onClose }) {
           </div>
 
           <div className="flex items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                sound.playClick();
+                onClose?.();
+              }}
+              className="px-4 py-2 border border-[#9BB1D0] bg-[#1B1B1B] text-[#F7F0E8] hover:border-white font-mono text-xs rounded-[3px] cursor-pointer"
+            >
+              Minimize
+            </button>
             <button
               type="button"
               onClick={handleCancel}

@@ -16,6 +16,7 @@ import {
 import confetti from 'canvas-confetti';
 import { sound } from './utils/audio';
 import { storage, supabase } from './utils/storage';
+import { importTasksCsvFile, exportTasksToJson, wipeAllUserTasks } from './utils/taskActions';
 import ProgressBar from './components/ui/ProgressBar';
 import DropdownMenu from './components/ui/DropdownMenu';
 import EmptyState from './components/ui/EmptyState';
@@ -148,149 +149,24 @@ export default function TaskDesk({
     }
   };
 
-  const handleFileUpload = async (e) => {
+  const handleFileUpload = (e) => {
     const file = e?.target?.files?.[0] || (e instanceof File ? e : null);
     if (!file) return;
 
-    let userId = authUser?.id;
-    if (supabase && !userId) {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      userId = session?.user?.id;
-    }
-
-    const reader = new FileReader();
-    reader.onload = async (event) => {
-      try {
-        const text = event.target?.result;
-        if (!text || typeof text !== 'string') return;
-
-        const lines = text
-          .split(/\r\n|\n|\r/)
-          .map((line) => line.trim())
-          .filter(Boolean);
-        if (lines.length === 0) {
-          setCsvStatusMessage('CSV file is empty.');
-          return;
-        }
-
-        const todayStr = new Date().toISOString().split('T')[0];
-        const newTasks = [];
-
-        let headerColMap = null;
-        if (lines.length > 0) {
-          const firstLineCols = lines[0]
-            .split(',')
-            .map((c) => c.trim().toLowerCase().replace(/^["']|["']$/g, ''));
-          if (firstLineCols.some((c) => c.includes('desc') || c.includes('title') || c.includes('task'))) {
-            headerColMap = {
-              desc: firstLineCols.findIndex(
-                (c) => c.includes('desc') || c.includes('title') || c.includes('task')
-              ),
-              date: firstLineCols.findIndex((c) => c.includes('date')),
-              time: firstLineCols.findIndex((c) => c.includes('time')),
-              priority: firstLineCols.findIndex((c) => c.includes('prior')),
-              category: firstLineCols.findIndex(
-                (c) => c.includes('cat') || c.includes('tag') || c.includes('course') || c.includes('subject')
-              ),
-            };
-          }
-        }
-
-        const customFallbackCategory = normalizeTag(
-          selectedTag && selectedTag !== '#ALL' ? selectedTag : 'WORK'
-        );
-
-        lines.forEach((line, index) => {
-          const [description, date, time, priority, category] = line
-            .split(',')
-            .map((col) => col.trim().replace(/^["']|["']$/g, ''));
-
-          if (!description) return;
-          if (
-            index === 0 &&
-            (description.toLowerCase().includes('description') ||
-              description.toLowerCase().includes('title') ||
-              description.toLowerCase().includes('task'))
-          ) {
-            return;
-          }
-
-          let rowCategory = category;
-          if ((!rowCategory || !rowCategory.trim()) && headerColMap && headerColMap.category !== -1) {
-            const rawCols = line.split(',').map((c) => c.trim().replace(/^["']|["']$/g, ''));
-            rowCategory = rawCols[headerColMap.category];
-          }
-
-          let formattedDate = date || todayStr;
-          if (!/^\d{4}-\d{2}-\d{2}$/.test(formattedDate)) {
-            const parsed = new Date(formattedDate);
-            formattedDate = !isNaN(parsed.getTime()) ? parsed.toISOString().split('T')[0] : todayStr;
-          }
-
-          let formattedTime = time || '10:00';
-          if (!/^\d{1,2}:\d{2}$/.test(formattedTime)) formattedTime = '10:00';
-          if (formattedTime.length === 4) formattedTime = '0' + formattedTime;
-
-          const rawPriority = (priority || 'MEDIUM').toUpperCase();
-          let formattedPriority = 'MEDIUM';
-          if (rawPriority.includes('HIGH') || rawPriority.includes('1') || rawPriority.includes('!')) {
-            formattedPriority = 'HIGH';
-          } else if (rawPriority.includes('LOW') || rawPriority.includes('3')) {
-            formattedPriority = 'LOW';
-          }
-
-          const appliedTag = normalizeTag(rowCategory || customFallbackCategory);
-
-          newTasks.push({
-            id: 'task-csv-' + Date.now() + '-' + index + '-' + Math.random().toString(36).substr(2, 4),
-            title: description,
-            tag: appliedTag,
-            date: formattedDate,
-            time: formattedTime,
-            priority: formattedPriority,
-            completed: false,
-            user_id: userId || null,
-            notes: 'Imported from CSV',
-            reminder: '15m',
-            createdAt: Date.now() + index,
-          });
-        });
-
-        if (newTasks.length > 0) {
-          sound.playAdd();
-          if (supabase && userId) {
-            try {
-              const { error } = await supabase.from('tasks').insert(newTasks);
-              if (error) console.error('Supabase CSV insert error:', error);
-            } catch (err) {
-              console.error('Supabase CSV insert failed:', err);
-            }
-            await fetchTasks(userId);
-          } else {
-            setTasks((prev) => {
-              const prevIds = new Set(prev.map((t) => t.id));
-              const filteredNew = newTasks.filter((t) => !prevIds.has(t.id));
-              const combined = [...filteredNew, ...prev];
-              storage.saveTasks(combined);
-              return combined;
-            });
-            onImportTasks?.(newTasks);
-          }
-
-          setCsvStatusMessage(`Imported ${newTasks.length} tasks (${newTasks[0].tag}).`);
-          setTimeout(() => setCsvStatusMessage(''), 5000);
+    importTasksCsvFile(file, {
+      fallbackTag: selectedTag,
+      onComplete: async (newTasks, combined) => {
+        if (supabase && authUser?.id) {
+          await fetchTasks(authUser.id);
         } else {
-          setCsvStatusMessage('No valid task rows found in CSV.');
+          setTasks(combined);
+          onImportTasks?.(newTasks);
         }
-      } catch (err) {
-        console.error('CSV parse error:', err);
-        setCsvStatusMessage('Error parsing CSV file format.');
-      }
-    };
-
-    reader.readAsText(file);
+        setCsvStatusMessage(`Imported ${newTasks.length} tasks (${newTasks[0].tag}).`);
+        setTimeout(() => setCsvStatusMessage(''), 5000);
+      },
+      onError: (msg) => setCsvStatusMessage(msg),
+    });
   };
 
   const handleRetagCsvTasks = async () => {
@@ -336,35 +212,10 @@ export default function TaskDesk({
   };
 
   const handleWipeTasks = async () => {
-    const confirmed = window.confirm('Wipe all tasks? This action cannot be undone.');
-    if (!confirmed) return;
-
-    sound.playDelete();
-    let userId = authUser?.id;
-    if (supabase && !userId) {
-      try {
-        const {
-          data: { session },
-        } = await supabase.auth.getSession();
-        userId = session?.user?.id;
-      } catch {}
-    }
-
-    if (supabase && userId) {
-      try {
-        const { error } = await supabase.from('tasks').delete().eq('user_id', userId);
-        if (error) {
-          alert('Failed to wipe tasks from database: ' + error.message);
-          return;
-        }
-      } catch {
-        alert('Failed to wipe tasks from database.');
-        return;
-      }
-    }
+    const wiped = await wipeAllUserTasks();
+    if (!wiped) return;
 
     setTasks([]);
-    storage.saveTasks([]);
     onImportTasks?.([]);
     setCsvStatusMessage('All tasks wiped.');
     setTimeout(() => setCsvStatusMessage(''), 5000);
@@ -415,18 +266,7 @@ export default function TaskDesk({
     onDeleteTask?.(id);
   };
 
-  const handleExportJson = () => {
-    sound.playClick();
-    const dataStr =
-      'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(tasks, null, 2));
-    const downloadAnchor = document.createElement('a');
-    downloadAnchor.setAttribute('href', dataStr);
-    const todayStr = new Date().toISOString().split('T')[0];
-    downloadAnchor.setAttribute('download', `kairo_tasks_${todayStr}.json`);
-    document.body.appendChild(downloadAnchor);
-    downloadAnchor.click();
-    downloadAnchor.remove();
-  };
+  const handleExportJson = () => exportTasksToJson(tasks);
 
   const handleTagSelect = (tag) => {
     setSelectedTag(tag);

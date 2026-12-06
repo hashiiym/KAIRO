@@ -14,12 +14,16 @@ import SyllabusDesk, { INITIAL_SYLLABUS } from './SyllabusDesk';
 import ChatDesk from './ChatDesk';
 import PowerNapOverlay from './PowerNapOverlay';
 import CourseDesk from './CourseDesk';
-import Tabs from './components/ui/Tabs';
 import RetroButton from './components/ui/RetroButton';
 import { storage, supabase } from './utils/storage';
 import { notifications } from './utils/notifications';
 import { googleCalendar } from './utils/googleCalendar';
 import { sound } from './utils/audio';
+import {
+  importTasksCsvFile,
+  exportTasksToJson,
+  wipeAllUserTasks,
+} from './utils/taskActions';
 import {
   getSavedTheme,
   getSavedDensity,
@@ -33,15 +37,47 @@ import {
   BookOpen,
   Terminal,
   Plus,
+  ChevronDown,
+  Check,
 } from 'lucide-react';
 
-const TAB_META = {
-  workspace: { title: 'Workspace', subtitle: 'Tasks & calendar in synchronized split view.' },
-  tasks: { title: 'Tasks', subtitle: 'Priorities, deadlines, and focused execution.' },
-  calendar: { title: 'Calendar', subtitle: 'Schedule, study sessions, and Google Calendar.' },
-  classroom: { title: 'Classroom', subtitle: 'Structured lectures with fetch-once caching.' },
-  syllabus: { title: 'Syllabus', subtitle: 'Two-step learned & revised topic mastery.' },
-};
+const WORKSPACE_VIEWS = [
+  {
+    id: 'workspace',
+    label: 'Workspace',
+    subtitle: 'Tasks & calendar in synchronized split view.',
+    menuHint: 'Dual-split tasks & calendar',
+    icon: LayoutGrid,
+  },
+  {
+    id: 'tasks',
+    label: 'Tasks',
+    subtitle: 'Priorities, deadlines, and focused execution.',
+    menuHint: 'Focused task list',
+    icon: CheckSquare,
+  },
+  {
+    id: 'calendar',
+    label: 'Calendar',
+    subtitle: 'Schedule, study sessions, and Google Calendar.',
+    menuHint: 'Month, week & day agenda',
+    icon: CalendarIcon,
+  },
+  {
+    id: 'classroom',
+    label: 'Classroom',
+    subtitle: 'Structured lectures with fetch-once caching.',
+    menuHint: 'Course lobby & video player',
+    icon: Tv,
+  },
+  {
+    id: 'syllabus',
+    label: 'Syllabus',
+    subtitle: 'Two-step learned & revised topic mastery.',
+    menuHint: 'Academic progress tracker',
+    icon: BookOpen,
+  },
+];
 
 export default function App() {
   // Appearance & Density State
@@ -52,14 +88,20 @@ export default function App() {
     applyThemePreferences(theme, density);
   }, [theme, density]);
 
+  // Single coordinated dropdown state ('file' | 'view' | 'workspace-nav' | null)
+  const [activeMenu, setActiveMenu] = useState(null);
+  const viewSelectorRef = useRef(null);
+  const globalCsvInputRef = useRef(null);
+
   // Application State
   const [tasks, setTasks] = useState(() => storage.getTasks());
   const [googleEvents, setGoogleEvents] = useState(() => googleCalendar.getEvents());
   const [user, setUser] = useState(() => storage.getUser());
   const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().split('T')[0]);
   const [activeCalendarView, setActiveCalendarView] = useState('month');
-  const [activeDeskTab, setActiveDeskTab] = useState('workspace'); // 'workspace' | 'tasks' | 'calendar' | 'classroom' | 'syllabus'
+  const [activeDeskTab, setActiveDeskTab] = useState('workspace');
   const [notificationPermission, setNotificationPermission] = useState(notifications.permission);
+  const [globalStatusBanner, setGlobalStatusBanner] = useState('');
 
   // Resizable Workspace Split (default 35:65 Task/Calendar ratio)
   const [splitRatio, setSplitRatio] = useState(() => {
@@ -82,14 +124,18 @@ export default function App() {
   const [isHelpModalOpen, setIsHelpModalOpen] = useState(false);
   const [currentAlert, setCurrentAlert] = useState(null);
 
-  // Pomodoro Flip Clock state (kept mounted across tabs)
+  // Pomodoro & Power Nap state (kept mounted across tabs)
   const [isPomodoroOpen, setIsPomodoroOpen] = useState(false);
   const [pomodoroTimeStr, setPomodoroTimeStr] = useState('25:00');
   const [isPomodoroRunning, setIsPomodoroRunning] = useState(false);
 
-  // KAIRO AI Terminal & Power Nap overlays
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [isNapOpen, setIsNapOpen] = useState(false);
+  const [napStatus, setNapStatus] = useState({
+    isActive: false,
+    isRinging: false,
+    timeStr: '10:00',
+  });
 
   // Shared Syllabus & Classroom Target state
   const [syllabusItems, setSyllabusItems] = useState(() => {
@@ -103,6 +149,43 @@ export default function App() {
     return INITIAL_SYLLABUS;
   });
   const [classroomTarget, setClassroomTarget] = useState(null);
+
+  const isViewSelectorOpen = activeMenu === 'workspace-nav';
+
+  // Close workspace view selector on outside click, Escape, or arrow keys
+  useEffect(() => {
+    if (!isViewSelectorOpen) return;
+
+    const handleOutside = (e) => {
+      if (viewSelectorRef.current && !viewSelectorRef.current.contains(e.target)) {
+        setActiveMenu(null);
+      }
+    };
+
+    const handleKey = (e) => {
+      if (e.key === 'Escape') {
+        setActiveMenu(null);
+        return;
+      }
+      if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && viewSelectorRef.current) {
+        const items = Array.from(
+          viewSelectorRef.current.querySelectorAll('[role="menuitem"]')
+        );
+        if (items.length === 0) return;
+        const idx = items.indexOf(document.activeElement);
+        e.preventDefault();
+        if (e.key === 'ArrowDown') items[(idx + 1) % items.length]?.focus();
+        else items[(idx - 1 + items.length) % items.length]?.focus();
+      }
+    };
+
+    window.addEventListener('mousedown', handleOutside);
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      window.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, [isViewSelectorOpen]);
 
   const loadSyllabusData = async () => {
     try {
@@ -195,7 +278,6 @@ export default function App() {
     };
   }, []);
 
-  // Resizable Splitter Pointer Events
   const handleStartResize = (e) => {
     e.preventDefault();
     isResizingRef.current = true;
@@ -283,35 +365,83 @@ export default function App() {
     }
   };
 
-  const activeMeta = TAB_META[activeDeskTab] || TAB_META.workspace;
+  // Shared File Menu Data Handlers (reusing utils/taskActions.js)
+  const handleTriggerGlobalCsv = () => {
+    if (globalCsvInputRef.current) {
+      globalCsvInputRef.current.value = '';
+      globalCsvInputRef.current.click();
+    }
+  };
+
+  const handleGlobalCsvChange = (e) => {
+    const file = e?.target?.files?.[0];
+    if (!file) return;
+    importTasksCsvFile(file, {
+      onComplete: (newTasks, combined) => {
+        setTasks(combined);
+        setGlobalStatusBanner(`Imported ${newTasks.length} tasks (${newTasks[0].tag}).`);
+        setTimeout(() => setGlobalStatusBanner(''), 5000);
+      },
+      onError: (msg) => {
+        setGlobalStatusBanner(msg);
+        setTimeout(() => setGlobalStatusBanner(''), 5000);
+      },
+    });
+  };
+
+  const handleGlobalExportJson = () => exportTasksToJson(tasks);
+
+  const handleGlobalWipeTasks = async () => {
+    const wiped = await wipeAllUserTasks();
+    if (!wiped) return;
+    setTasks([]);
+    setGlobalStatusBanner('All tasks wiped.');
+    setTimeout(() => setGlobalStatusBanner(''), 5000);
+  };
+
+  const activeViewMeta =
+    WORKSPACE_VIEWS.find((v) => v.id === activeDeskTab) || WORKSPACE_VIEWS[0];
+  const ActiveViewIcon = activeViewMeta.icon;
 
   return (
     <div className="min-h-screen flex flex-col retro-desktop-bg overflow-x-hidden">
-      {/* Compact Global System Bar */}
+      {/* Hidden shared CSV file input for File > Import CSV */}
+      <input
+        ref={globalCsvInputRef}
+        type="file"
+        accept=".csv"
+        onChange={handleGlobalCsvChange}
+        className="hidden"
+      />
+
+      {/* Minimal Global System Toolbar */}
       <RetroMenuBar
+        activeMenu={activeMenu}
+        setActiveMenu={setActiveMenu}
+        onNewTask={handleOpenNewTask}
+        onImportCsv={handleTriggerGlobalCsv}
+        onExportJson={handleGlobalExportJson}
+        onWipeTasks={handleGlobalWipeTasks}
         onOpenAuth={() => setIsAuthModalOpen(true)}
         onOpenGoogleSync={() => setIsGoogleSyncModalOpen(true)}
         onOpenApiGuide={() => setIsApiGuideModalOpen(true)}
         onOpenHelp={() => setIsHelpModalOpen(true)}
-        activeView={activeCalendarView}
-        setActiveView={setActiveCalendarView}
         activeDeskTab={activeDeskTab}
         onSelectDeskTab={handleSelectTab}
         notificationPermission={notificationPermission}
         onRequestNotification={handleRequestNotification}
-        isPomodoroOpen={isPomodoroOpen}
-        onTogglePomodoro={() => setIsPomodoroOpen(!isPomodoroOpen)}
+        onTogglePomodoro={() => setIsPomodoroOpen((prev) => !prev)}
         pomodoroTimeStr={pomodoroTimeStr}
         isPomodoroRunning={isPomodoroRunning}
-        isNapOpen={isNapOpen}
-        onToggleNap={() => setIsNapOpen(!isNapOpen)}
+        onToggleNap={() => setIsNapOpen((prev) => !prev)}
+        napStatus={napStatus}
         theme={theme}
         onThemeChange={setTheme}
         density={density}
         onDensityChange={setDensity}
       />
 
-      {/* Draggable Focus Pomodoro Timer */}
+      {/* Draggable Focus Pomodoro Timer (persists across tabs) */}
       <RetroPomodoro
         isOpen={isPomodoroOpen}
         onClose={() => setIsPomodoroOpen(false)}
@@ -323,80 +453,130 @@ export default function App() {
 
       {/* Main Workstation Container */}
       <main className="flex-1 max-w-[1600px] w-full mx-auto p-[var(--kairo-desk-pad)] space-y-[var(--kairo-panel-gap)] min-w-0">
-        {/* Compact Workstation Navigation & Contextual Action Bar */}
-        <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3 border-2 border-[var(--kairo-border-strong)] bg-[var(--kairo-surface)] rounded-[var(--kairo-radius)] px-4 py-3 shadow-[var(--kairo-shadow)]">
-          {/* Left: Contextual Page Title & Tagline */}
-          <div className="flex items-center justify-between lg:justify-start gap-4 min-w-0">
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <h1 className="font-pixel text-base sm:text-lg font-bold text-[var(--kairo-fg)] tracking-wide">
-                  {activeMeta.title}
-                </h1>
-                <span className="text-[10px] font-mono text-[var(--kairo-muted)] hidden xl:inline">
-                  — Own your time.
-                </span>
-              </div>
-              <p className="text-xs font-mono text-[var(--kairo-muted)] truncate">
-                {activeMeta.subtitle}
-              </p>
+        {globalStatusBanner && (
+          <div className="px-3.5 py-2 border border-[var(--kairo-border-strong)] bg-[var(--kairo-elevated)] rounded-[var(--kairo-radius)] text-xs font-mono font-semibold flex items-center justify-between gap-2">
+            <span>{globalStatusBanner}</span>
+            <button
+              type="button"
+              onClick={() => setGlobalStatusBanner('')}
+              className="text-[11px] text-[var(--kairo-muted)] hover:text-[var(--kairo-fg)] cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        {/* Workspace Header: Heading left, exactly 3 controls right */}
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 border-2 border-[var(--kairo-border-strong)] bg-[var(--kairo-surface)] rounded-[var(--kairo-radius)] px-4 py-3 shadow-[var(--kairo-shadow)]">
+          {/* Left: Contextual Page Title & Description */}
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <h1 className="font-pixel text-base sm:text-lg font-bold text-[var(--kairo-fg)] tracking-wide">
+                {activeViewMeta.label}
+              </h1>
+              <span className="text-[10px] font-mono text-[var(--kairo-muted)] hidden xl:inline">
+                — Own your time.
+              </span>
             </div>
+            <p className="text-xs font-mono text-[var(--kairo-muted)] truncate">
+              {activeViewMeta.subtitle}
+            </p>
           </div>
 
-          {/* Center/Right: Main Navigation Tabs + Primary Action + KAIRO AI */}
-          <div className="flex flex-wrap items-center justify-between lg:justify-end gap-2 min-w-0">
-            <div className="max-w-full">
-              <Tabs
-                size="sm"
-                wrapMobile
-                value={activeDeskTab}
-                onChange={handleSelectTab}
-                items={[
-                  { id: 'workspace', label: 'Workspace', icon: <LayoutGrid className="w-3.5 h-3.5" /> },
-                  { id: 'tasks', label: 'Tasks', icon: <CheckSquare className="w-3.5 h-3.5" /> },
-                  { id: 'calendar', label: 'Calendar', icon: <CalendarIcon className="w-3.5 h-3.5" /> },
-                  { id: 'classroom', label: 'Classroom', icon: <Tv className="w-3.5 h-3.5" /> },
-                  { id: 'syllabus', label: 'Syllabus', icon: <BookOpen className="w-3.5 h-3.5" /> },
-                ]}
-              />
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0">
-              {(activeDeskTab === 'workspace' || activeDeskTab === 'tasks') && (
-                <RetroButton variant="accent" size="sm" onClick={handleOpenNewTask}>
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>New Task</span>
-                </RetroButton>
-              )}
-
-              {activeDeskTab === 'calendar' && (
-                <RetroButton
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => setIsGoogleSyncModalOpen(true)}
-                >
-                  <CalendarIcon className="w-3.5 h-3.5" />
-                  <span>Google Sync</span>
-                </RetroButton>
-              )}
-
-              {/* Prominent KAIRO AI Utility on Right */}
+          {/* Right: Exactly 3 Main Controls -> [ Workspace ▾ ] [ + New Task ] [ >_ KAIRO AI ] */}
+          <div className="flex flex-wrap items-center justify-start sm:justify-end gap-2.5 shrink-0">
+            {/* Control 1: Compact View Selector Dropdown */}
+            <div ref={viewSelectorRef} className="relative">
               <button
                 type="button"
                 onClick={() => {
                   sound.playClick();
-                  setIsChatOpen((prev) => !prev);
+                  setActiveMenu((curr) => (curr === 'workspace-nav' ? null : 'workspace-nav'));
                 }}
-                className="h-8 px-3 border-[1.5px] border-[var(--kairo-border-strong)] bg-[var(--kairo-term-bg)] text-[var(--kairo-term-fg)] hover:border-[var(--kairo-accent)] rounded-[var(--kairo-radius)] shadow-[var(--kairo-shadow-sm)] font-mono text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors duration-150 shrink-0"
-                title="Open KAIRO AI Dual-Engine Terminal"
+                aria-expanded={isViewSelectorOpen}
+                aria-haspopup="menu"
+                aria-label="Switch workstation view"
+                className={`h-8 px-3 border-[1.5px] border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] font-mono text-xs font-semibold shadow-[var(--kairo-shadow-sm)] flex items-center gap-1.5 cursor-pointer transition-colors duration-150 ${
+                  isViewSelectorOpen
+                    ? 'bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)]'
+                    : 'bg-[var(--kairo-elevated)] text-[var(--kairo-fg)] hover:bg-[var(--kairo-primary)] hover:text-[var(--kairo-primary-fg)]'
+                }`}
               >
-                <Terminal
-                  className={`w-3.5 h-3.5 ${
-                    theme === 'classic-mono' ? 'text-white' : 'text-[var(--kairo-accent)]'
-                  }`}
-                />
-                <span>KAIRO AI</span>
+                <ActiveViewIcon className="w-3.5 h-3.5 shrink-0" />
+                <span>{activeViewMeta.label}</span>
+                <ChevronDown className="w-3.5 h-3.5 opacity-75 shrink-0" />
               </button>
+
+              {isViewSelectorOpen && (
+                <div
+                  role="menu"
+                  aria-label="Workstation views"
+                  className="absolute left-0 sm:left-auto sm:right-0 top-full mt-1.5 w-64 max-w-[calc(100vw-24px)] bg-[var(--kairo-elevated)] border border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] shadow-[var(--kairo-shadow)] z-50 py-1.5 text-xs font-mono text-[var(--kairo-fg)]"
+                >
+                  {WORKSPACE_VIEWS.map((view) => {
+                    const ViewIcon = view.icon;
+                    const isActive = activeDeskTab === view.id;
+                    return (
+                      <button
+                        key={view.id}
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          sound.playClick();
+                          handleSelectTab(view.id);
+                          setActiveMenu(null);
+                        }}
+                        className={`w-full text-left px-3 py-2 flex items-center justify-between gap-2 cursor-pointer transition-colors duration-150 ${
+                          isActive
+                            ? 'bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)]'
+                            : 'hover:bg-[var(--kairo-surface)]'
+                        }`}
+                      >
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <ViewIcon className="w-4 h-4 mt-0.5 shrink-0" />
+                          <div className="min-w-0">
+                            <div className="font-semibold leading-tight">{view.label}</div>
+                            <div
+                              className={`text-[10px] truncate mt-0.5 ${
+                                isActive ? 'opacity-85' : 'text-[var(--kairo-muted)]'
+                              }`}
+                            >
+                              {view.menuHint}
+                            </div>
+                          </div>
+                        </div>
+                        {isActive && <Check className="w-3.5 h-3.5 shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
+
+            {/* Control 2: Orange New Task Primary CTA */}
+            <RetroButton variant="accent" size="sm" onClick={handleOpenNewTask}>
+              <Plus className="w-3.5 h-3.5" />
+              <span>New Task</span>
+            </RetroButton>
+
+            {/* Control 3: Carbon-Black KAIRO AI Terminal Trigger */}
+            <button
+              type="button"
+              onClick={() => {
+                sound.playClick();
+                setActiveMenu(null);
+                setIsChatOpen((prev) => !prev);
+              }}
+              className="h-8 px-3 border-[1.5px] border-[var(--kairo-border-strong)] bg-[var(--kairo-term-bg)] text-[var(--kairo-term-fg)] hover:border-[var(--kairo-accent)] rounded-[var(--kairo-radius)] shadow-[var(--kairo-shadow-sm)] font-mono text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors duration-150 shrink-0"
+              title="Open KAIRO AI Dual-Engine Terminal"
+            >
+              <Terminal
+                className={`w-3.5 h-3.5 ${
+                  theme === 'classic-mono' ? 'text-white' : 'text-[var(--kairo-accent)]'
+                }`}
+              />
+              <span>KAIRO AI</span>
+            </button>
           </div>
         </div>
 
@@ -648,7 +828,11 @@ export default function App() {
         setTasks={setTasks}
       />
 
-      <PowerNapOverlay isOpen={isNapOpen} onClose={() => setIsNapOpen(false)} />
+      <PowerNapOverlay
+        isOpen={isNapOpen}
+        onClose={() => setIsNapOpen(false)}
+        onStatusChange={setNapStatus}
+      />
     </div>
   );
 }
