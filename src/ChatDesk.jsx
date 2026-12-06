@@ -682,13 +682,6 @@ export default function ChatDesk({ isOpen, onClose, setTasks }) {
     ]);
   };
 
-  const quickPrompts = [
-    'Report my syllabus progress by subject',
-    'Share YouTube link for my next unlearned topic',
-    'Add task: Revise Calculus tomorrow 10AM HIGH #STUDY',
-    'Schedule my next Computer Architecture topic tomorrow',
-  ];
-
   const activeModelLabel =
     preferredProvider === 'gemini' ? 'gemini-2.5-flash' : 'llama-3.3-70b-versatile';
 
@@ -915,22 +908,6 @@ export default function ChatDesk({ isOpen, onClose, setTasks }) {
           <div ref={messagesEndRef} />
         </div>
 
-        {/* Wrapped Contextual Quick Prompts (No Horizontal Overflow) */}
-        <div className="border-t border-[#3A3A3A] bg-[#222222] px-3.5 py-2 flex flex-wrap items-center gap-1.5 select-none">
-          <span className="text-[#A39A90] font-mono text-[10px] mr-1">Prompts:</span>
-          {quickPrompts.map((q, idx) => (
-            <button
-              key={idx}
-              type="button"
-              onClick={() => handleSendMessage(q)}
-              disabled={isLoading}
-              className="px-2 py-1 border border-[#3A3A3A] bg-[#282828] hover:border-[#F3701E] hover:text-white text-[#E8D8C9] text-[11px] rounded-[2px] cursor-pointer disabled:opacity-40 transition-colors duration-150 text-left"
-            >
-              {q}
-            </button>
-          ))}
-        </div>
-
         {/* Multiline Message Composer */}
         <form
           onSubmit={handleSubmit}
@@ -942,14 +919,9 @@ export default function ChatDesk({ isOpen, onClose, setTasks }) {
             value={inputText}
             onChange={(e) => setInputText(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder={
-              isLoading
-                ? 'Awaiting AI response…'
-                : 'Ask about syllabus progress, lecture links, or schedule tasks/topics… (Enter to send, Shift+Enter for newline)'
-            }
             disabled={isLoading}
             aria-label="Message KAIRO AI"
-            className="flex-1 resize-none bg-[#FFF9F2] text-[#1B1B1B] font-sans text-base md:text-sm py-2 px-3 border border-[#C7B8AA] focus:border-[#1B1B1B] rounded-[3px] outline-none placeholder:text-[#6B6259]"
+            className="flex-1 resize-none bg-[#FFF9F2] text-[#1B1B1B] font-sans text-base md:text-sm py-2 px-3 border border-[#C7B8AA] focus:border-[#1B1B1B] rounded-[3px] outline-none"
           />
 
           <button
