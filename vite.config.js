@@ -8,18 +8,26 @@ export default defineConfig(({ mode }) => {
   if (env.GROQ_API_KEY && !process.env.GROQ_API_KEY) {
     process.env.GROQ_API_KEY = env.GROQ_API_KEY
   }
+  if (env.GEMINI_API_KEY && !process.env.GEMINI_API_KEY) {
+    process.env.GEMINI_API_KEY = env.GEMINI_API_KEY
+  }
+  if (env.YOUTUBE_API_KEY && !process.env.YOUTUBE_API_KEY) {
+    process.env.YOUTUBE_API_KEY = env.YOUTUBE_API_KEY
+  }
 
   return {
     plugins: [
       react(),
       tailwindcss(),
       {
-        name: 'vite-plugin-api-chat-dev',
+        name: 'vite-plugin-api-dev',
         configureServer(server) {
           server.middlewares.use(async (req, res, next) => {
-            if (req.url && req.url.split('?')[0] === '/api/chat') {
+            const routePath = req.url ? req.url.split('?')[0] : '';
+            if (routePath === '/api/chat' || routePath === '/api/youtube') {
               try {
-                const { default: handler } = await import('./api/chat.js')
+                const modPath = routePath === '/api/youtube' ? '/api/youtube.js' : '/api/chat.js';
+                const { default: handler } = await server.ssrLoadModule(modPath);
                 let body = ''
                 req.on('data', chunk => { body += chunk })
                 req.on('end', async () => {

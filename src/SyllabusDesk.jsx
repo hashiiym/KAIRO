@@ -1,15 +1,26 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { 
-  BookOpen, CheckSquare, Square, FileUp, Download, Trash2, 
-  Search, Plus, ChevronDown, ChevronRight, CheckCircle2, RotateCcw,
-  Sparkles, RefreshCw, X
+import {
+  BookOpen,
+  FileUp,
+  Download,
+  Trash2,
+  Search,
+  Plus,
+  ChevronDown,
+  ChevronRight,
+  X,
+  Tv,
+  MoreHorizontal,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import RetroWindow from './components/RetroWindow';
 import { sound } from './utils/audio';
 import { supabase } from './utils/storage';
+import ProgressBar from './components/ui/ProgressBar';
+import RetroButton from './components/ui/RetroButton';
+import DropdownMenu from './components/ui/DropdownMenu';
+import EmptyState from './components/ui/EmptyState';
 
-// Default initial academic syllabus demonstration
 export const INITIAL_SYLLABUS = [
   {
     id: 'syl-init-1',
@@ -95,34 +106,61 @@ export const INITIAL_SYLLABUS = [
 
 const LOCAL_STORAGE_KEY = 'retrocal_syllabus_v1';
 
-export default function SyllabusDesk({ isOpen, onClose }) {
-  const [syllabusItems, setSyllabusItems] = useState([]);
+export default function SyllabusDesk({
+  isOpen = true,
+  onClose,
+  embedded = false,
+  syllabusItems: externalSyllabusItems,
+  onSyllabusChange,
+  onOpenClassroom,
+}) {
+  const [internalSyllabusItems, setInternalSyllabusItems] = useState([]);
+  const syllabusItems = externalSyllabusItems ?? internalSyllabusItems;
+
   const [isLoading, setIsLoading] = useState(false);
   const [authUser, setAuthUser] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
-  const [filterMode, setFilterMode] = useState('ALL'); // 'ALL', 'LEARNED', 'UNLEARNED', 'REVISED'
+  const [filterMode, setFilterMode] = useState('ALL');
   const [feedbackMessage, setFeedbackMessage] = useState('');
   const [collapsedSubjects, setCollapsedSubjects] = useState({});
+  const [collapsedModules, setCollapsedModules] = useState({});
   const [showAddForm, setShowAddForm] = useState(false);
 
-  // New topic form state
   const [newSubject, setNewSubject] = useState('');
   const [newModule, setNewModule] = useState('');
   const [newTopic, setNewTopic] = useState('');
 
-  // Hidden file input for CSV Import
   const fileInputRef = useRef(null);
+  const syllabusItemsRef = useRef(syllabusItems);
+  syllabusItemsRef.current = syllabusItems;
 
-  // Load syllabus data when modal opens
+  const updateLocalAndState = (updater) => {
+    const next = typeof updater === 'function' ? updater(syllabusItemsRef.current || []) : updater;
+    syllabusItemsRef.current = next;
+    if (typeof onSyllabusChange === 'function') {
+      onSyllabusChange(next);
+    } else {
+      setInternalSyllabusItems(next);
+    }
+    try {
+      localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(next));
+      window.dispatchEvent(new CustomEvent('retrocal_syllabus_updated', { detail: next }));
+    } catch (e) {
+      console.warn('Storage save error:', e);
+    }
+  };
+
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen && !embedded) return;
 
     const fetchSyllabus = async () => {
-      setIsLoading(true);
+      if (!syllabusItemsRef.current?.length) setIsLoading(true);
       try {
         let userId = authUser?.id;
         if (supabase && !userId) {
-          const { data: { session } } = await supabase.auth.getSession();
+          const {
+            data: { session },
+          } = await supabase.auth.getSession();
           userId = session?.user?.id;
           setAuthUser(session?.user || null);
         }
@@ -134,110 +172,83 @@ export default function SyllabusDesk({ isOpen, onClose }) {
             .order('subject', { ascending: true })
             .order('module_name', { ascending: true });
 
-          if (userId) {
-            query = query.eq('user_id', userId);
-          }
+          if (userId) query = query.eq('user_id', userId);
 
           const { data, error } = await query;
           if (!error && Array.isArray(data) && data.length > 0) {
-            setSyllabusItems(data);
-            localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(data));
+            updateLocalAndState(data);
             setIsLoading(false);
             return;
           }
         }
 
-        // Offline / initial fallback
+        if (externalSyllabusItems && externalSyllabusItems.length > 0) {
+          setIsLoading(false);
+          return;
+        }
+
         const saved = localStorage.getItem(LOCAL_STORAGE_KEY);
         if (saved) {
           try {
             const parsed = JSON.parse(saved);
             if (Array.isArray(parsed) && parsed.length > 0) {
-              setSyllabusItems(parsed);
+              updateLocalAndState(parsed);
               setIsLoading(false);
               return;
             }
-          } catch {
-            // parse error fallback
-          }
+          } catch {}
         }
 
-        // Default initial syllabus demonstration
-        setSyllabusItems(INITIAL_SYLLABUS);
-        localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(INITIAL_SYLLABUS));
+        updateLocalAndState(INITIAL_SYLLABUS);
       } catch (err) {
         console.warn('Syllabus load error:', err);
-        const saved = localStorage.getItem(LOCAL_STORAGE_KEY);
-        if (saved) {
-          try { setSyllabusItems(JSON.parse(saved)); } catch {}
-        }
       } finally {
         setIsLoading(false);
       }
     };
 
     fetchSyllabus();
-  }, [isOpen]);
+  }, [isOpen, embedded]);
 
-  // Listen to Escape key to close modal
   useEffect(() => {
-    if (!isOpen) return;
+    if (embedded || !isOpen || !onClose) return;
     const handleKeyDown = (e) => {
-      if (e.key === 'Escape') {
-        onClose();
-      }
+      if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen, embedded, onClose]);
 
-  // Save changes to local storage & notify
-  const updateLocalAndState = (updatedList) => {
-    setSyllabusItems(updatedList);
-    try {
-      localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(updatedList));
-    } catch (e) {
-      console.warn('Storage save error:', e);
-    }
-  };
-
-  // Toggle Learned status
   const handleToggleLearned = async (item) => {
     const nextLearned = !item.is_learned;
     if (nextLearned) {
       sound.playComplete();
-      // Check if item also revised to trigger celebration
       if (item.is_revised) {
         sound.playCelebration();
         confetti({
           particleCount: 40,
           spread: 60,
           origin: { y: 0.7 },
-          colors: ['#000000', '#666666', '#ffffff']
+          colors: ['#4B607F', '#F3701E', '#F7F0E8', '#1B1B1B'],
         });
       }
     } else {
       sound.playClick();
     }
 
-    const updated = syllabusItems.map(s => 
-      s.id === item.id ? { ...s, is_learned: nextLearned } : s
+    updateLocalAndState((prev) =>
+      prev.map((s) => (s.id === item.id ? { ...s, is_learned: nextLearned } : s))
     );
-    updateLocalAndState(updated);
 
     if (supabase) {
       try {
-        await supabase
-          .from('syllabus')
-          .update({ is_learned: nextLearned })
-          .eq('id', item.id);
+        await supabase.from('syllabus').update({ is_learned: nextLearned }).eq('id', item.id);
       } catch (err) {
         console.error('Supabase syllabus update error:', err);
       }
     }
   };
 
-  // Toggle Revised status
   const handleToggleRevised = async (item) => {
     const nextRevised = !item.is_revised;
     if (nextRevised) {
@@ -245,40 +256,51 @@ export default function SyllabusDesk({ isOpen, onClose }) {
       if (item.is_learned) {
         sound.playCelebration();
         confetti({
-          particleCount: 50,
+          particleCount: 45,
           spread: 60,
           origin: { y: 0.7 },
-          colors: ['#000000', '#666666', '#ffffff']
+          colors: ['#4B607F', '#F3701E', '#F7F0E8', '#1B1B1B'],
         });
       }
     } else {
       sound.playClick();
     }
 
-    const updated = syllabusItems.map(s => 
-      s.id === item.id ? { ...s, is_revised: nextRevised } : s
+    updateLocalAndState((prev) =>
+      prev.map((s) => (s.id === item.id ? { ...s, is_revised: nextRevised } : s))
     );
-    updateLocalAndState(updated);
 
     if (supabase) {
       try {
-        await supabase
-          .from('syllabus')
-          .update({ is_revised: nextRevised })
-          .eq('id', item.id);
+        await supabase.from('syllabus').update({ is_revised: nextRevised }).eq('id', item.id);
       } catch (err) {
         console.error('Supabase syllabus update error:', err);
       }
     }
   };
 
-  // Delete individual topic
+  const handleSetScheduledDate = async (item, rawDate) => {
+    const nextDate = rawDate && rawDate.trim() ? rawDate.trim() : null;
+    sound.playClick();
+
+    updateLocalAndState((prev) =>
+      prev.map((s) => (s.id === item.id ? { ...s, scheduled_date: nextDate } : s))
+    );
+
+    if (supabase) {
+      try {
+        await supabase.from('syllabus').update({ scheduled_date: nextDate }).eq('id', item.id);
+      } catch (err) {
+        console.error('Supabase scheduled_date update error:', err);
+      }
+    }
+  };
+
   const handleDeleteTopic = async (id, e) => {
     if (e) e.stopPropagation();
     sound.playDelete();
 
-    const updated = syllabusItems.filter(s => s.id !== id);
-    updateLocalAndState(updated);
+    updateLocalAndState((prev) => prev.filter((s) => s.id !== id));
 
     if (supabase) {
       try {
@@ -289,7 +311,6 @@ export default function SyllabusDesk({ isOpen, onClose }) {
     }
   };
 
-  // Dedicated CSV Import Function: reads Subject, Module, Topic
   const handleCsvImport = async (e) => {
     const file = e?.target?.files?.[0];
     if (!file) return;
@@ -299,7 +320,9 @@ export default function SyllabusDesk({ isOpen, onClose }) {
     let userId = authUser?.id;
     if (supabase && !userId) {
       try {
-        const { data: { session } } = await supabase.auth.getSession();
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
         userId = session?.user?.id;
       } catch {}
     }
@@ -310,26 +333,34 @@ export default function SyllabusDesk({ isOpen, onClose }) {
         const text = event.target?.result;
         if (!text || typeof text !== 'string') return;
 
-        const lines = text.split(/\r\n|\n|\r/).map(l => l.trim()).filter(Boolean);
+        const lines = text
+          .split(/\r\n|\n|\r/)
+          .map((l) => l.trim())
+          .filter(Boolean);
         if (lines.length === 0) {
           setFeedbackMessage('CSV file is empty.');
           return;
         }
 
-        // Determine column indexes if header exists
         let subjectIdx = 0;
         let moduleIdx = 1;
         let topicIdx = 2;
 
-        const headerCols = lines[0].split(',').map(c => c.trim().toLowerCase().replace(/^["']|["']$/g, ''));
-        const hasHeader = headerCols.some(c => 
-          c.includes('subj') || c.includes('mod') || c.includes('top')
+        const headerCols = lines[0]
+          .split(',')
+          .map((c) => c.trim().toLowerCase().replace(/^["']|["']$/g, ''));
+        const hasHeader = headerCols.some(
+          (c) => c.includes('subj') || c.includes('mod') || c.includes('top')
         );
 
         if (hasHeader) {
-          const sIdx = headerCols.findIndex(c => c.includes('subj') || c.includes('course'));
-          const mIdx = headerCols.findIndex(c => c.includes('mod') || c.includes('unit') || c.includes('chap'));
-          const tIdx = headerCols.findIndex(c => c.includes('top') || c.includes('title') || c.includes('lesson'));
+          const sIdx = headerCols.findIndex((c) => c.includes('subj') || c.includes('course'));
+          const mIdx = headerCols.findIndex(
+            (c) => c.includes('mod') || c.includes('unit') || c.includes('chap')
+          );
+          const tIdx = headerCols.findIndex(
+            (c) => c.includes('top') || c.includes('title') || c.includes('lesson')
+          );
 
           if (sIdx !== -1) subjectIdx = sIdx;
           if (mIdx !== -1) moduleIdx = mIdx;
@@ -340,13 +371,12 @@ export default function SyllabusDesk({ isOpen, onClose }) {
         const startIndex = hasHeader ? 1 : 0;
 
         for (let i = startIndex; i < lines.length; i++) {
-          const cols = lines[i].split(',').map(c => c.trim().replace(/^["']|["']$/g, ''));
+          const cols = lines[i].split(',').map((c) => c.trim().replace(/^["']|["']$/g, ''));
           if (cols.length < 2) continue;
 
           const rawSubject = cols[subjectIdx] || 'GENERAL STUDIES';
           const rawModule = cols[moduleIdx] || 'Module 1: Fundamentals';
           const rawTopic = cols[topicIdx] || (cols.length > 2 ? cols[2] : cols[1]);
-
           if (!rawTopic || !rawTopic.trim()) continue;
 
           newRecords.push({
@@ -355,36 +385,38 @@ export default function SyllabusDesk({ isOpen, onClose }) {
             subject: rawSubject.trim().toUpperCase(),
             module_name: rawModule.trim(),
             topic: rawTopic.trim(),
-            is_learned: false, // strictly false as required
-            is_revised: false, // strictly false as required
+            is_learned: false,
+            is_revised: false,
           });
         }
 
         if (newRecords.length > 0) {
           sound.playComplete();
 
-          // Insert into Supabase table named 'syllabus'
           if (supabase) {
             try {
               const { error } = await supabase.from('syllabus').insert(newRecords);
               if (error) console.error('Supabase syllabus import error:', error);
             } catch (err) {
-              console.error('Failed to insert syllabus records into Supabase:', err);
+              console.error('Failed to insert syllabus records:', err);
             }
           }
 
-          // Combine with existing syllabus records avoiding exact duplicate topics
-          const existingKeys = new Set(syllabusItems.map(s => `${s.subject}|${s.module_name}|${s.topic}`.toLowerCase()));
-          const uniqueNew = newRecords.filter(r => !existingKeys.has(`${r.subject}|${r.module_name}|${r.topic}`.toLowerCase()));
+          const existingKeys = new Set(
+            syllabusItems.map((s) => `${s.subject}|${s.module_name}|${s.topic}`.toLowerCase())
+          );
+          const uniqueNew = newRecords.filter(
+            (r) => !existingKeys.has(`${r.subject}|${r.module_name}|${r.topic}`.toLowerCase())
+          );
 
-          const updatedList = [...syllabusItems, ...(uniqueNew.length > 0 ? uniqueNew : newRecords)];
-          updateLocalAndState(updatedList);
-
-          const subjectCount = new Set(newRecords.map(r => r.subject)).size;
-          setFeedbackMessage(`SUCCESS: Imported ${newRecords.length} syllabus topics across ${subjectCount} subjects!`);
+          updateLocalAndState([...syllabusItems, ...(uniqueNew.length > 0 ? uniqueNew : newRecords)]);
+          const subjectCount = new Set(newRecords.map((r) => r.subject)).size;
+          setFeedbackMessage(
+            `Imported ${newRecords.length} topics across ${subjectCount} subjects.`
+          );
           setTimeout(() => setFeedbackMessage(''), 6000);
         } else {
-          setFeedbackMessage('No valid topics parsed from CSV. Expected columns: Subject, Module, Topic.');
+          setFeedbackMessage('No valid topics parsed from CSV. Expected: Subject, Module, Topic.');
         }
       } catch (err) {
         console.error('CSV Parsing error:', err);
@@ -395,7 +427,6 @@ export default function SyllabusDesk({ isOpen, onClose }) {
     reader.readAsText(file);
   };
 
-  // Manual Add Form Submit
   const handleQuickAdd = async (e) => {
     e.preventDefault();
     if (!newTopic.trim()) return;
@@ -405,7 +436,9 @@ export default function SyllabusDesk({ isOpen, onClose }) {
     let userId = authUser?.id;
     if (supabase && !userId) {
       try {
-        const { data: { session } } = await supabase.auth.getSession();
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
         userId = session?.user?.id;
       } catch {}
     }
@@ -428,19 +461,15 @@ export default function SyllabusDesk({ isOpen, onClose }) {
       }
     }
 
-    const updated = [...syllabusItems, newRecord];
-    updateLocalAndState(updated);
-
+    updateLocalAndState([...syllabusItems, newRecord]);
     setNewTopic('');
-    setFeedbackMessage(`ADDED: "${newRecord.topic}" under ${newRecord.subject}!`);
+    setFeedbackMessage(`Added "${newRecord.topic}" under ${newRecord.subject}.`);
     setTimeout(() => setFeedbackMessage(''), 4000);
   };
 
-  // Download Sample CSV Template
   const handleDownloadTemplate = () => {
     sound.playClick();
-    const csvContent = 
-`Subject,Module,Topic
+    const csvContent = `Subject,Module,Topic
 Computer Architecture,Module 1: Instruction Set Architectures,RISC vs CISC Principles
 Computer Architecture,Module 1: Instruction Set Architectures,MIPS Register Formats and Addressing Modes
 Computer Architecture,Module 2: Pipelining Hazards,Data Hazards and Forwarding Unit Logic
@@ -452,15 +481,14 @@ Database Systems,Module 1: Normalization,Lossless Decomposition and Dependency P
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.setAttribute('download', 'retrocal_syllabus_template.csv');
+    link.setAttribute('download', 'kairo_syllabus_template.csv');
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
   };
 
-  // Wipe All Syllabus Data
   const handleWipeSyllabus = async () => {
-    const confirmed = window.confirm('Are you sure you want to wipe all academic syllabus records?');
+    const confirmed = window.confirm('Wipe all academic syllabus records? This cannot be undone.');
     if (!confirmed) return;
 
     sound.playDelete();
@@ -479,27 +507,32 @@ Database Systems,Module 1: Normalization,Lossless Decomposition and Dependency P
     setTimeout(() => setFeedbackMessage(''), 4000);
   };
 
-  // Restore Default Sample Syllabus
   const handleRestoreSample = () => {
     sound.playClick();
     updateLocalAndState(INITIAL_SYLLABUS);
-    setFeedbackMessage('Loaded default syllabus demo.');
+    setFeedbackMessage('Loaded default syllabus demonstration.');
     setTimeout(() => setFeedbackMessage(''), 4000);
   };
 
-  // Toggle Collapse Subject
   const toggleSubject = (subject) => {
     sound.playClick();
-    setCollapsedSubjects(prev => ({
+    setCollapsedSubjects((prev) => ({
       ...prev,
       [subject]: !prev[subject],
     }));
   };
 
-  // Filtered syllabus items based on search and status filter
+  const toggleModule = (subject, moduleName) => {
+    sound.playClick();
+    const key = `${subject}::${moduleName}`;
+    setCollapsedModules((prev) => ({
+      ...prev,
+      [key]: !prev[key],
+    }));
+  };
+
   const filteredList = useMemo(() => {
-    return syllabusItems.filter(item => {
-      // Search query
+    return syllabusItems.filter((item) => {
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
         const inSubj = (item.subject || '').toLowerCase().includes(q);
@@ -508,25 +541,17 @@ Database Systems,Module 1: Normalization,Lossless Decomposition and Dependency P
         if (!inSubj && !inMod && !inTopic) return false;
       }
 
-      // Status filter
-      if (filterMode === 'LEARNED') {
-        if (!item.is_learned) return false;
-      } else if (filterMode === 'UNLEARNED') {
-        if (item.is_learned) return false;
-      } else if (filterMode === 'REVISED') {
-        if (!item.is_revised) return false;
-      } else if (filterMode === 'NEED_REVISION') {
-        if (!item.is_learned || item.is_revised) return false;
-      }
-
+      if (filterMode === 'LEARNED' && !item.is_learned) return false;
+      if (filterMode === 'UNLEARNED' && item.is_learned) return false;
+      if (filterMode === 'REVISED' && !item.is_revised) return false;
+      if (filterMode === 'NEED_REVISION' && (!item.is_learned || item.is_revised)) return false;
       return true;
     });
   }, [syllabusItems, searchQuery, filterMode]);
 
-  // Group visually by Subject, then Module
   const groupedData = useMemo(() => {
     const map = {};
-    filteredList.forEach(item => {
+    filteredList.forEach((item) => {
       const subj = (item.subject || 'GENERAL STUDIES').trim();
       const mod = (item.module_name || 'Module 1: General').trim();
       if (!map[subj]) map[subj] = {};
@@ -536,377 +561,465 @@ Database Systems,Module 1: Normalization,Lossless Decomposition and Dependency P
     return map;
   }, [filteredList]);
 
-  // Global Progress Statistics
   const totalTopics = syllabusItems.length;
-  const learnedCount = syllabusItems.filter(s => s.is_learned).length;
-  const revisedCount = syllabusItems.filter(s => s.is_revised).length;
+  const learnedCount = syllabusItems.filter((s) => s.is_learned).length;
+  const revisedCount = syllabusItems.filter((s) => s.is_revised).length;
   const learnedPct = totalTopics > 0 ? Math.round((learnedCount / totalTopics) * 100) : 0;
   const revisedPct = totalTopics > 0 ? Math.round((revisedCount / totalTopics) * 100) : 0;
 
-  if (!isOpen) return null;
+  if (!embedded && !isOpen) return null;
 
-  return (
-    <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-2 sm:p-4 backdrop-blur-[1px] select-none">
-      <div className="w-full max-w-4xl max-h-[92vh] flex flex-col animate-in fade-in zoom-in-95 duration-100">
-        <RetroWindow
-          title="SYLLABUS DESK"
-          subtitle="ACADEMIC TRACKER"
-          icon="📚"
-          onClose={onClose}
-          statusText={`TOTAL: ${totalTopics} TOPICS | LEARNED: ${learnedCount}/${totalTopics} (${learnedPct}%) | REVISED: ${revisedCount}/${totalTopics} (${revisedPct}%)`}
-          className="flex-1 flex flex-col overflow-hidden shadow-[6px_6px_0px_#000]"
-          headerActions={
-            <div className="flex items-center gap-1">
+  const content = (
+    <RetroWindow
+      title="SYLLABUS DESK"
+      subtitle={`${totalTopics} TOPICS`}
+      icon="📚"
+      onClose={onClose}
+      statusText={`Learned: ${learnedCount}/${totalTopics} (${learnedPct}%) · Revised: ${revisedCount}/${totalTopics} (${revisedPct}%)`}
+      className={embedded ? '' : 'flex-1 flex flex-col overflow-hidden'}
+      headerActions={
+        <div className="flex items-center gap-1.5">
+          <RetroButton
+            variant="accent"
+            size="xs"
+            onClick={() => setShowAddForm((prev) => !prev)}
+          >
+            <Plus className="w-3 h-3" />
+            <span>{showAddForm ? 'Hide Form' : 'New Topic'}</span>
+          </RetroButton>
+
+          <DropdownMenu
+            align="right"
+            widthClass="w-48"
+            trigger={({ toggle, isOpen: menuOpen }) => (
               <button
-                onClick={() => {
-                  sound.playClick();
-                  if (fileInputRef.current) {
-                    fileInputRef.current.value = '';
-                    fileInputRef.current.click();
-                  }
-                }}
-                className="px-2 py-0.5 border border-black bg-white hover:bg-black hover:text-white font-pixel text-[10px] flex items-center gap-1 shadow-[1px_1px_0px_#000]"
-                title="Import topics from Subject, Module, Topic CSV"
+                type="button"
+                onClick={toggle}
+                aria-expanded={menuOpen}
+                aria-label="Syllabus actions"
+                className="h-7 px-2 border border-[var(--kairo-border-strong)] bg-[var(--kairo-elevated)] hover:bg-[var(--kairo-primary)] hover:text-[var(--kairo-primary-fg)] rounded-[var(--kairo-radius)] flex items-center gap-1 cursor-pointer text-[11px]"
               >
-                <FileUp className="w-3 h-3" />
-                <span>[+] CSV</span>
+                <MoreHorizontal className="w-3.5 h-3.5" />
               </button>
-            </div>
-          }
-        >
-          {/* Hidden File Input for CSV Import */}
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".csv"
-            onChange={handleCsvImport}
-            className="hidden"
+            )}
+          >
+            {({ close }) => (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    close();
+                    if (fileInputRef.current) {
+                      fileInputRef.current.value = '';
+                      fileInputRef.current.click();
+                    }
+                  }}
+                  className="w-full text-left px-3 py-1.5 hover:bg-[var(--kairo-primary)] hover:text-[var(--kairo-primary-fg)] flex items-center gap-2 cursor-pointer"
+                >
+                  <FileUp className="w-3.5 h-3.5" />
+                  <span>Import CSV…</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    close();
+                    handleDownloadTemplate();
+                  }}
+                  className="w-full text-left px-3 py-1.5 hover:bg-[var(--kairo-primary)] hover:text-[var(--kairo-primary-fg)] flex items-center gap-2 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Download Template</span>
+                </button>
+                <div className="border-t border-[var(--kairo-border-subtle)] my-1" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    close();
+                    handleWipeSyllabus();
+                  }}
+                  className="w-full text-left px-3 py-1.5 text-[var(--kairo-danger)] hover:bg-[var(--kairo-danger)] hover:text-white flex items-center gap-2 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Wipe Syllabus…</span>
+                </button>
+              </>
+            )}
+          </DropdownMenu>
+        </div>
+      }
+    >
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".csv"
+        onChange={handleCsvImport}
+        className="hidden"
+      />
+
+      <div className="space-y-4 font-mono text-xs">
+        {feedbackMessage && (
+          <div className="px-3 py-2 border border-[var(--kairo-border-strong)] bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)] rounded-[var(--kairo-radius)] text-xs font-semibold flex items-center justify-between gap-2">
+            <span>{feedbackMessage}</span>
+            <button
+              type="button"
+              onClick={() => setFeedbackMessage('')}
+              className="underline text-[11px] cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        {/* Compact Overall Progress Summary */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 border border-[var(--kairo-border-subtle)] bg-[var(--kairo-elevated)] rounded-[var(--kairo-radius)] p-3.5">
+          <ProgressBar
+            value={learnedPct}
+            tone="primary"
+            label="Step 1 · Learned [LRN]"
+            meta={`${learnedCount}/${totalTopics} (${learnedPct}%)`}
           />
+          <ProgressBar
+            value={revisedPct}
+            tone="accent"
+            label="Step 2 · Revised [REV]"
+            meta={`${revisedCount}/${totalTopics} (${revisedPct}%)`}
+          />
+        </div>
 
-          <div className="p-3 space-y-3 flex-1 overflow-y-auto font-mono text-xs bg-neutral-50">
-            
-            {/* Feedback Banner */}
-            {feedbackMessage && (
-              <div className="p-2 border-2 border-black bg-neutral-200 text-black font-pixel text-[11px] font-bold flex items-center justify-between shadow-[2px_2px_0px_#000]">
-                <span>&gt; {feedbackMessage}</span>
-                <button onClick={() => setFeedbackMessage('')} className="font-pixel text-[10px] hover:underline">[X]</button>
-              </div>
-            )}
-
-            {/* Overall Syllabus Progress Dashboard Card */}
-            <div className="border-2 border-black bg-white p-3 shadow-[3px_3px_0px_#000]">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-black">
-                <div>
-                  <h3 className="font-pixel text-xs font-bold flex items-center gap-2">
-                    <span>ACADEMIC REVISION MATRIX</span>
-                    <span className="text-[10px] bg-black text-white px-1.5 py-0.2 font-mono">2-STEP CHECK</span>
-                  </h3>
-                  <p className="text-[10px] text-neutral-600 mt-0.5">
-                    Track topic mastery: mark <strong>[X] LRN</strong> when studied, and <strong>[X] REV</strong> when reviewed before exams.
-                  </p>
-                </div>
-
-                <div className="flex items-center gap-1.5 flex-wrap">
-                  <button
-                    onClick={() => setShowAddForm(!showAddForm)}
-                    className="px-2 py-1 border border-black font-pixel text-[10px] bg-white hover:bg-black hover:text-white flex items-center gap-1 shadow-[1px_1px_0px_#000]"
-                  >
-                    <Plus className="w-3 h-3" />
-                    <span>{showAddForm ? '[- HIDE FORM]' : '[+ NEW TOPIC]'}</span>
-                  </button>
-                  <button
-                    onClick={handleDownloadTemplate}
-                    className="px-2 py-1 border border-black font-pixel text-[10px] bg-white hover:bg-neutral-100 flex items-center gap-1 shadow-[1px_1px_0px_#000]"
-                    title="Download template CSV (Subject, Module, Topic)"
-                  >
-                    <Download className="w-3 h-3" />
-                    <span>TEMPLATE</span>
-                  </button>
-                  <button
-                    onClick={handleWipeSyllabus}
-                    className="px-2 py-1 border border-black font-pixel text-[10px] bg-white hover:bg-black hover:text-white flex items-center gap-1 shadow-[1px_1px_0px_#000]"
-                    title="Wipe syllabus records"
-                  >
-                    <Trash2 className="w-3 h-3" />
-                    <span>WIPE</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Dual Progress Bars */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 text-xs">
-                {/* Step 1: Learned Bar */}
-                <div className="border border-black p-2 bg-neutral-50">
-                  <div className="flex items-center justify-between font-pixel text-[10px] mb-1">
-                    <span>STEP 1: LEARNED [LRN]</span>
-                    <span className="font-mono font-bold">{learnedCount}/{totalTopics} ({learnedPct}%)</span>
-                  </div>
-                  <div className="w-full bg-neutral-200 border border-black h-3.5 p-0.5">
-                    <div
-                      className="bg-black h-full transition-all duration-300"
-                      style={{ width: `${learnedPct}%` }}
-                    ></div>
-                  </div>
-                </div>
-
-                {/* Step 2: Revised Bar */}
-                <div className="border border-black p-2 bg-neutral-50">
-                  <div className="flex items-center justify-between font-pixel text-[10px] mb-1">
-                    <span>STEP 2: REVISED [REV]</span>
-                    <span className="font-mono font-bold">{revisedCount}/{totalTopics} ({revisedPct}%)</span>
-                  </div>
-                  <div className="w-full bg-neutral-200 border border-black h-3.5 p-0.5">
-                    <div
-                      className="bg-black h-full transition-all duration-300"
-                      style={{ width: `${revisedPct}%` }}
-                    ></div>
-                  </div>
-                </div>
-              </div>
+        {/* Add Topic Drawer */}
+        {showAddForm && (
+          <form
+            onSubmit={handleQuickAdd}
+            className="border-[1.5px] border-[var(--kairo-border-strong)] bg-[var(--kairo-elevated)] rounded-[var(--kairo-radius)] p-3.5 space-y-3 shadow-[var(--kairo-shadow-sm)]"
+          >
+            <div className="font-pixel text-[11px] font-bold text-[var(--kairo-fg)]">
+              NEW SYLLABUS TOPIC
             </div>
-
-            {/* Quick Add Form Drawer */}
-            {showAddForm && (
-              <form onSubmit={handleQuickAdd} className="border-2 border-black bg-white p-3 space-y-2 shadow-[3px_3px_0px_#000] animate-in fade-in duration-100">
-                <div className="font-pixel text-[11px] font-bold border-b border-black pb-1">
-                  &gt; ADD SYLLABUS TOPIC RECORD
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  <div>
-                    <label className="block text-[10px] font-pixel text-neutral-600 mb-0.5">SUBJECT:</label>
-                    <input
-                      type="text"
-                      placeholder="e.g. COMPUTER NETWORKS"
-                      value={newSubject}
-                      onChange={(e) => setNewSubject(e.target.value)}
-                      className="w-full border border-black px-2 py-1 text-xs bg-white uppercase font-mono"
-                      required
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[10px] font-pixel text-neutral-600 mb-0.5">MODULE / UNIT:</label>
-                    <input
-                      type="text"
-                      placeholder="e.g. Module 1: Physical Layer"
-                      value={newModule}
-                      onChange={(e) => setNewModule(e.target.value)}
-                      className="w-full border border-black px-2 py-1 text-xs bg-white font-mono"
-                      required
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[10px] font-pixel text-neutral-600 mb-0.5">TOPIC DESCRIPTION:</label>
-                    <input
-                      type="text"
-                      placeholder="e.g. Shannon Capacity & Nyquist Theorem"
-                      value={newTopic}
-                      onChange={(e) => setNewTopic(e.target.value)}
-                      className="w-full border border-black px-2 py-1 text-xs bg-white font-mono"
-                      required
-                    />
-                  </div>
-                </div>
-                <div className="flex justify-end gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => setShowAddForm(false)}
-                    className="px-3 py-1 border border-black text-xs font-pixel bg-white hover:bg-neutral-100"
-                  >
-                    CANCEL
-                  </button>
-                  <button
-                    type="submit"
-                    className="px-4 py-1 border border-black text-xs font-pixel bg-black text-white hover:bg-neutral-800 shadow-[1px_1px_0px_#000]"
-                  >
-                    + ADD TOPIC
-                  </button>
-                </div>
-              </form>
-            )}
-
-            {/* Filter and Search Bar */}
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 border border-black bg-white p-2">
-              {/* Quick Status Filters */}
-              <div className="flex items-center gap-1 flex-wrap">
-                <span className="font-pixel text-[10px] mr-1 text-neutral-600">FILTER:</span>
-                {[
-                  { id: 'ALL', label: 'ALL' },
-                  { id: 'UNLEARNED', label: 'PENDING' },
-                  { id: 'LEARNED', label: 'LEARNED' },
-                  { id: 'NEED_REVISION', label: 'NEEDS REV' },
-                  { id: 'REVISED', label: 'REVISED' },
-                ].map(f => (
-                  <button
-                    key={f.id}
-                    onClick={() => { sound.playClick(); setFilterMode(f.id); }}
-                    className={`px-2 py-0.5 text-[10px] font-pixel border border-black ${filterMode === f.id ? 'bg-black text-white font-bold' : 'bg-white hover:bg-neutral-100'}`}
-                  >
-                    {f.label}
-                  </button>
-                ))}
-              </div>
-
-              {/* Search Box */}
-              <div className="relative flex-1 sm:max-w-xs">
-                <Search className="w-3 h-3 absolute left-2 top-1/2 -translate-y-1/2 text-neutral-500" />
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-semibold text-[var(--kairo-muted)] mb-1">
+                  Subject
+                </label>
                 <input
                   type="text"
-                  placeholder="Search subject, module, topic..."
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="w-full border border-black pl-7 pr-2 py-1 text-xs bg-white outline-none font-mono"
+                  placeholder="e.g. COMPUTER NETWORKS"
+                  value={newSubject}
+                  onChange={(e) => setNewSubject(e.target.value)}
+                  className="w-full border border-[var(--kairo-border-subtle)] focus:border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] px-2.5 py-1.5 text-xs bg-[var(--kairo-surface)] uppercase font-mono outline-none"
+                  required
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-[var(--kairo-muted)] mb-1">
+                  Module / Unit
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. Module 1: Physical Layer"
+                  value={newModule}
+                  onChange={(e) => setNewModule(e.target.value)}
+                  className="w-full border border-[var(--kairo-border-subtle)] focus:border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] px-2.5 py-1.5 text-xs bg-[var(--kairo-surface)] font-mono outline-none"
+                  required
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-[var(--kairo-muted)] mb-1">
+                  Topic Description
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. Shannon Capacity Theorem"
+                  value={newTopic}
+                  onChange={(e) => setNewTopic(e.target.value)}
+                  className="w-full border border-[var(--kairo-border-subtle)] focus:border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] px-2.5 py-1.5 text-xs bg-[var(--kairo-surface)] font-mono outline-none"
+                  required
                 />
               </div>
             </div>
+            <div className="flex justify-end gap-2">
+              <RetroButton
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => setShowAddForm(false)}
+              >
+                Cancel
+              </RetroButton>
+              <RetroButton type="submit" variant="primary" size="sm">
+                Add Topic
+              </RetroButton>
+            </div>
+          </form>
+        )}
 
-            {/* Grouped Syllabus Tree View */}
-            {Object.keys(groupedData).length === 0 ? (
-              <div className="p-8 text-center border-2 border-dashed border-black bg-white space-y-3">
-                <BookOpen className="w-8 h-8 mx-auto opacity-30" />
-                <p className="font-pixel text-xs text-neutral-700">NO SYLLABUS TOPICS FOUND</p>
-                <p className="text-[11px] text-neutral-500 max-w-md mx-auto">
-                  Import a 3-column CSV file containing <strong>Subject, Module, Topic</strong> or load our default academic demonstration.
-                </p>
-                <div className="flex items-center justify-center gap-2 pt-2">
-                  <button
-                    onClick={handleRestoreSample}
-                    className="px-3 py-1 border border-black font-pixel text-xs bg-black text-white hover:bg-neutral-800 shadow-[2px_2px_0px_#000]"
+        {/* Filter & Search Bar */}
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 border border-[var(--kairo-border-subtle)] bg-[var(--kairo-elevated)] rounded-[var(--kairo-radius)] p-2.5">
+          <div className="flex items-center gap-1 flex-wrap">
+            {[
+              { id: 'ALL', label: 'All' },
+              { id: 'UNLEARNED', label: 'Pending' },
+              { id: 'LEARNED', label: 'Learned' },
+              { id: 'NEED_REVISION', label: 'Needs Rev' },
+              { id: 'REVISED', label: 'Revised' },
+            ].map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => {
+                  sound.playClick();
+                  setFilterMode(f.id);
+                }}
+                className={`px-2.5 py-1 text-[11px] font-semibold border rounded-[var(--kairo-radius)] cursor-pointer transition-colors duration-150 ${
+                  filterMode === f.id
+                    ? 'bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)] border-[var(--kairo-border-strong)]'
+                    : 'bg-[var(--kairo-surface)] text-[var(--kairo-fg)] border-[var(--kairo-border-subtle)] hover:border-[var(--kairo-border-strong)]'
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="relative flex-1 sm:max-w-xs">
+            <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--kairo-muted)]" />
+            <input
+              type="text"
+              placeholder="Search subject, module, topic…"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              aria-label="Search syllabus"
+              className="w-full border border-[var(--kairo-border-subtle)] focus:border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] pl-8 pr-3 py-1 text-xs bg-[var(--kairo-surface)] text-[var(--kairo-fg)] outline-none"
+            />
+          </div>
+        </div>
+
+        {/* Grouped Subject & Collapsible Module Tree */}
+        {isLoading ? (
+          <div className="p-8 text-center text-xs text-[var(--kairo-muted)]">
+            Loading syllabus records…
+          </div>
+        ) : Object.keys(groupedData).length === 0 ? (
+          <EmptyState
+            icon={<BookOpen className="w-8 h-8" />}
+            title="No syllabus topics found"
+            description="Import a 3-column CSV (Subject, Module, Topic) or load our sample curriculum."
+            actions={
+              <>
+                <RetroButton variant="primary" size="sm" onClick={handleRestoreSample}>
+                  Load Sample Syllabus
+                </RetroButton>
+                <RetroButton
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    if (fileInputRef.current) {
+                      fileInputRef.current.value = '';
+                      fileInputRef.current.click();
+                    }
+                  }}
+                >
+                  Import CSV
+                </RetroButton>
+              </>
+            }
+          />
+        ) : (
+          <div className="space-y-4">
+            {Object.entries(groupedData).map(([subject, modulesMap]) => {
+              const isCollapsed = Boolean(collapsedSubjects[subject]);
+              const subjectAllItems = syllabusItems.filter(
+                (s) => (s.subject || '').toUpperCase() === subject.toUpperCase()
+              );
+              const subjectTotal = subjectAllItems.length;
+              const subjectLearned = subjectAllItems.filter((s) => s.is_learned).length;
+              const subjectRevised = subjectAllItems.filter((s) => s.is_revised).length;
+              const subjLearnedPct =
+                subjectTotal > 0 ? Math.round((subjectLearned / subjectTotal) * 100) : 0;
+              const subjRevisedPct =
+                subjectTotal > 0 ? Math.round((subjectRevised / subjectTotal) * 100) : 0;
+
+              return (
+                <div
+                  key={subject}
+                  className="border-[1.5px] border-[var(--kairo-border-strong)] bg-[var(--kairo-elevated)] rounded-[var(--kairo-radius)] shadow-[var(--kairo-shadow-sm)] overflow-hidden"
+                >
+                  {/* Subject Header */}
+                  <div
+                    onClick={() => toggleSubject(subject)}
+                    className="bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 cursor-pointer select-none"
                   >
-                    [LOAD SAMPLE SYLLABUS]
-                  </button>
-                  <button
-                    onClick={() => {
-                      if (fileInputRef.current) {
-                        fileInputRef.current.value = '';
-                        fileInputRef.current.click();
-                      }
-                    }}
-                    className="px-3 py-1 border border-black font-pixel text-xs bg-white hover:bg-neutral-100 shadow-[2px_2px_0px_#000]"
-                  >
-                    [+] IMPORT CSV
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div className="space-y-4">
-                {Object.entries(groupedData).map(([subject, modulesMap]) => {
-                  const isCollapsed = Boolean(collapsedSubjects[subject]);
-                  
-                  // Calculate subject-level statistics
-                  const subjectAllItems = syllabusItems.filter(s => (s.subject || '').toUpperCase() === subject.toUpperCase());
-                  const subjectTotal = subjectAllItems.length;
-                  const subjectLearned = subjectAllItems.filter(s => s.is_learned).length;
-                  const subjectRevised = subjectAllItems.filter(s => s.is_revised).length;
-                  const subjLearnedPct = subjectTotal > 0 ? Math.round((subjectLearned / subjectTotal) * 100) : 0;
-                  const subjRevisedPct = subjectTotal > 0 ? Math.round((subjectRevised / subjectTotal) * 100) : 0;
+                    <div className="flex items-center gap-2 min-w-0">
+                      {isCollapsed ? (
+                        <ChevronRight className="w-4 h-4 shrink-0" />
+                      ) : (
+                        <ChevronDown className="w-4 h-4 shrink-0" />
+                      )}
+                      <span className="font-pixel text-xs font-bold tracking-wide truncate">
+                        {subject}
+                      </span>
+                      <span className="text-[10px] bg-white/15 px-1.5 py-0.5 rounded-[2px] shrink-0">
+                        {subjectTotal} topics
+                      </span>
+                    </div>
 
-                  return (
-                    <div key={subject} className="border-2 border-black bg-white shadow-[3px_3px_0px_#000] overflow-hidden">
-                      {/* Subject Header Banner */}
-                      <div
-                        onClick={() => toggleSubject(subject)}
-                        className="bg-black text-white px-3 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 cursor-pointer hover:bg-neutral-900 select-none"
-                      >
-                        <div className="flex items-center gap-2">
-                          <span className="font-pixel text-sm">{isCollapsed ? '▶' : '▼'}</span>
-                          <span className="font-pixel text-xs sm:text-sm font-bold tracking-wider">
-                            📚 {subject}
-                          </span>
-                          <span className="text-[10px] bg-white text-black px-1.5 py-0.2 font-mono font-bold">
-                            {subjectTotal} TOPICS
-                          </span>
-                        </div>
+                    <div
+                      className="flex items-center gap-2 flex-wrap text-[11px]"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <span className="px-2 py-0.5 rounded-[2px] bg-black/20">
+                        LRN {subjectLearned}/{subjectTotal} ({subjLearnedPct}%)
+                      </span>
+                      <span className="px-2 py-0.5 rounded-[2px] bg-black/20">
+                        REV {subjectRevised}/{subjectTotal} ({subjRevisedPct}%)
+                      </span>
+                      {onOpenClassroom && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            sound.playClick();
+                            const firstUnlearned =
+                              subjectAllItems.find((s) => !s.is_learned) || subjectAllItems[0];
+                            onOpenClassroom(firstUnlearned || { subject });
+                          }}
+                          className="px-2 py-0.5 rounded-[var(--kairo-radius)] bg-[var(--kairo-accent)] text-[var(--kairo-accent-fg)] border border-[var(--kairo-border-strong)] font-semibold text-[11px] flex items-center gap-1 cursor-pointer hover:brightness-95"
+                          title={`Open ${subject} in Classroom`}
+                        >
+                          <Tv className="w-3 h-3" />
+                          <span>Classroom →</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
 
-                        {/* Subject Progress Badges */}
-                        <div className="flex items-center gap-2 text-[10px] font-mono">
-                          <span className={`px-1.5 py-0.5 border border-white ${subjLearnedPct === 100 ? 'bg-white text-black font-bold' : 'bg-neutral-800 text-white'}`}>
-                            LRN: {subjectLearned}/{subjectTotal} ({subjLearnedPct}%)
-                          </span>
-                          <span className={`px-1.5 py-0.5 border border-white ${subjRevisedPct === 100 ? 'bg-white text-black font-bold' : 'bg-neutral-800 text-white'}`}>
-                            REV: {subjectRevised}/{subjectTotal} ({subjRevisedPct}%)
-                          </span>
-                        </div>
-                      </div>
+                  {/* Collapsible Modules */}
+                  {!isCollapsed && (
+                    <div className="divide-y divide-[var(--kairo-border-subtle)]">
+                      {Object.entries(modulesMap).map(([moduleName, topics]) => {
+                        const modKey = `${subject}::${moduleName}`;
+                        const isModCollapsed = Boolean(collapsedModules[modKey]);
+                        return (
+                          <div key={moduleName}>
+                            <button
+                              type="button"
+                              onClick={() => toggleModule(subject, moduleName)}
+                              className="w-full text-left bg-[var(--kairo-surface)] hover:bg-[var(--kairo-bg)] px-3.5 py-2 font-semibold text-xs flex items-center justify-between border-b border-[var(--kairo-border-subtle)] cursor-pointer transition-colors duration-150"
+                            >
+                              <span className="flex items-center gap-1.5 text-[var(--kairo-fg)]">
+                                {isModCollapsed ? (
+                                  <ChevronRight className="w-3.5 h-3.5 text-[var(--kairo-muted)]" />
+                                ) : (
+                                  <ChevronDown className="w-3.5 h-3.5 text-[var(--kairo-muted)]" />
+                                )}
+                                <span>{moduleName}</span>
+                              </span>
+                              <span className="text-[11px] font-normal text-[var(--kairo-muted)]">
+                                {topics.length} {topics.length === 1 ? 'topic' : 'topics'}
+                              </span>
+                            </button>
 
-                      {/* Subject Body with Modules */}
-                      {!isCollapsed && (
-                        <div className="divide-y divide-black">
-                          {Object.entries(modulesMap).map(([moduleName, topics]) => (
-                            <div key={moduleName} className="bg-white">
-                              {/* Module Header Bar */}
-                              <div className="bg-neutral-100 px-3 py-1.5 font-pixel text-xs font-bold flex items-center justify-between border-b border-neutral-300">
-                                <div className="flex items-center gap-1.5 text-neutral-800">
-                                  <span>📁</span>
-                                  <span>{moduleName}</span>
-                                </div>
-                                <span className="text-[10px] font-mono text-neutral-600 font-normal">
-                                  {topics.length} {topics.length === 1 ? 'topic' : 'topics'}
-                                </span>
-                              </div>
-
-                              {/* Topics Table List */}
-                              <div className="divide-y divide-neutral-200">
+                            {!isModCollapsed && (
+                              <div className="divide-y divide-[var(--kairo-border-subtle)]">
                                 {topics.map((item, idx) => {
                                   const isMastered = item.is_learned && item.is_revised;
+                                  const schedVal = item.scheduled_date
+                                    ? String(item.scheduled_date).slice(0, 10)
+                                    : '';
 
                                   return (
                                     <div
                                       key={item.id || idx}
-                                      className={`px-3 py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs font-mono transition-none ${isMastered ? 'bg-neutral-50/70' : 'hover:bg-neutral-50'}`}
+                                      className={`px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs font-mono ${
+                                        isMastered ? 'opacity-75' : 'hover:bg-[var(--kairo-surface)]'
+                                      }`}
                                     >
-                                      {/* Topic Title */}
                                       <div className="flex items-start gap-2 flex-1 min-w-0">
-                                        <span className="text-neutral-400 font-pixel text-[10px] mt-0.5 select-none">
+                                        <span className="text-[var(--kairo-muted)] text-[11px] mt-0.5 shrink-0">
                                           {idx + 1}.
                                         </span>
-                                        <span className={`flex-1 break-words ${isMastered ? 'line-through text-neutral-500 font-normal' : 'text-black font-medium'}`}>
-                                          {item.topic}
-                                        </span>
-                                        {isMastered && (
-                                          <span className="text-[9px] font-pixel bg-black text-white px-1 py-0.2 shrink-0">
-                                            [MASTERED ✓]
+                                        <div className="min-w-0 flex-1">
+                                          <span
+                                            className={`break-words ${
+                                              isMastered
+                                                ? 'line-through text-[var(--kairo-muted)]'
+                                                : 'text-[var(--kairo-fg)] font-medium'
+                                            }`}
+                                          >
+                                            {item.topic}
                                           </span>
-                                        )}
+                                          {isMastered && (
+                                            <span className="ml-2 text-[10px] font-semibold bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)] px-1.5 py-0.5 rounded-[2px]">
+                                              MASTERED
+                                            </span>
+                                          )}
+                                        </div>
                                       </div>
 
-                                      {/* Dual Checkboxes: [ ] LRN and [ ] REV */}
-                                      <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
-                                        {/* Checkbox 1: Learned [LRN] */}
+                                      <div className="flex items-center gap-1.5 flex-wrap shrink-0 self-end sm:self-center">
+                                        {/* Scheduled Date Control */}
+                                        <input
+                                          type="date"
+                                          value={schedVal}
+                                          onChange={(e) =>
+                                            handleSetScheduledDate(item, e.target.value)
+                                          }
+                                          aria-label={`Scheduled date for ${item.topic}`}
+                                          title="Schedule study date"
+                                          className="border border-[var(--kairo-border-subtle)] bg-[var(--kairo-surface)] text-[var(--kairo-fg)] text-[10px] px-1.5 py-0.5 rounded-[2px] h-6 outline-none"
+                                        />
+
+                                        {/* Learned Toggle */}
                                         <button
                                           type="button"
                                           onClick={() => handleToggleLearned(item)}
-                                          className={`px-2 py-0.5 border border-black font-pixel text-[10px] flex items-center gap-1 shadow-[1px_1px_0px_#000] active:translate-x-[1px] active:translate-y-[1px] cursor-pointer transition-none ${
-                                            item.is_learned 
-                                              ? 'bg-black text-white font-bold' 
-                                              : 'bg-white hover:bg-neutral-100 text-black'
+                                          className={`px-2 py-0.5 h-6 border rounded-[var(--kairo-radius)] text-[10px] font-semibold cursor-pointer transition-colors duration-150 ${
+                                            item.is_learned
+                                              ? 'bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)] border-[var(--kairo-border-strong)]'
+                                              : 'bg-[var(--kairo-surface)] text-[var(--kairo-fg)] border-[var(--kairo-border-subtle)] hover:border-[var(--kairo-border-strong)]'
                                           }`}
-                                          title={item.is_learned ? "Mark as unlearned" : "Mark as learned"}
+                                          title={
+                                            item.is_learned ? 'Mark unlearned' : 'Mark learned'
+                                          }
                                         >
-                                          <span>{item.is_learned ? '[X]' : '[ ]'}</span>
-                                          <span>LRN</span>
+                                          {item.is_learned ? '[✓] LRN' : '[ ] LRN'}
                                         </button>
 
-                                        {/* Checkbox 2: Revised [REV] */}
+                                        {/* Revised Toggle */}
                                         <button
                                           type="button"
                                           onClick={() => handleToggleRevised(item)}
-                                          className={`px-2 py-0.5 border border-black font-pixel text-[10px] flex items-center gap-1 shadow-[1px_1px_0px_#000] active:translate-x-[1px] active:translate-y-[1px] cursor-pointer transition-none ${
-                                            item.is_revised 
-                                              ? 'bg-black text-white font-bold' 
-                                              : 'bg-white hover:bg-neutral-100 text-black'
+                                          className={`px-2 py-0.5 h-6 border rounded-[var(--kairo-radius)] text-[10px] font-semibold cursor-pointer transition-colors duration-150 ${
+                                            item.is_revised
+                                              ? 'bg-[var(--kairo-accent)] text-[var(--kairo-accent-fg)] border-[var(--kairo-border-strong)]'
+                                              : 'bg-[var(--kairo-surface)] text-[var(--kairo-fg)] border-[var(--kairo-border-subtle)] hover:border-[var(--kairo-border-strong)]'
                                           }`}
-                                          title={item.is_revised ? "Mark as unrevised" : "Mark as revised"}
+                                          title={
+                                            item.is_revised ? 'Mark unrevised' : 'Mark revised'
+                                          }
                                         >
-                                          <span>{item.is_revised ? '[X]' : '[ ]'}</span>
-                                          <span>REV</span>
+                                          {item.is_revised ? '[✓] REV' : '[ ] REV'}
                                         </button>
 
-                                        {/* Optional Delete Topic Button */}
+                                        {onOpenClassroom && (
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              sound.playClick();
+                                              onOpenClassroom(item);
+                                            }}
+                                            className="px-2 py-0.5 h-6 border border-[var(--kairo-border-subtle)] hover:border-[var(--kairo-border-strong)] hover:bg-[var(--kairo-primary)] hover:text-[var(--kairo-primary-fg)] rounded-[var(--kairo-radius)] text-[10px] cursor-pointer"
+                                            title="Watch lecture in Classroom"
+                                            aria-label={`Open ${item.topic} in Classroom`}
+                                          >
+                                            Watch
+                                          </button>
+                                        )}
+
                                         <button
                                           type="button"
                                           onClick={(e) => handleDeleteTopic(item.id, e)}
-                                          className="text-neutral-400 hover:text-black p-0.5 hover:bg-neutral-200 border border-transparent hover:border-black"
+                                          className="p-1 text-[var(--kairo-muted)] hover:text-[var(--kairo-danger)] cursor-pointer"
                                           title="Delete topic"
+                                          aria-label={`Delete ${item.topic}`}
                                         >
                                           <X className="w-3.5 h-3.5" />
                                         </button>
@@ -915,18 +1028,33 @@ Database Systems,Module 1: Normalization,Lossless Decomposition and Dependency P
                                   );
                                 })}
                               </div>
-                            </div>
-                          ))}
-                        </div>
-                      )}
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
-                  );
-                })}
-              </div>
-            )}
+                  )}
+                </div>
+              );
+            })}
           </div>
-        </RetroWindow>
+        )}
       </div>
+    </RetroWindow>
+  );
+
+  if (embedded) {
+    return content;
+  }
+
+  return (
+    <div
+      className="fixed inset-0 bg-black/55 z-50 flex items-center justify-center p-2 sm:p-4 backdrop-blur-[1px]"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && onClose) onClose();
+      }}
+    >
+      <div className="w-full max-w-4xl max-h-[92vh] flex flex-col">{content}</div>
     </div>
   );
 }

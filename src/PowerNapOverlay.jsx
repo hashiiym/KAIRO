@@ -1,7 +1,8 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { sound } from './utils/audio';
+import RetroWindow from './components/RetroWindow';
+import RetroButton from './components/ui/RetroButton';
 
-// ─── Web Audio API: synthesize a loud looping alarm beep ─────────────────────
 function createAlarmEngine() {
   let audioCtx = null;
   let intervalId = null;
@@ -18,7 +19,6 @@ function createAlarmEngine() {
   function beep() {
     try {
       const ctx = getCtx();
-      // Double-pulse pattern: two 880Hz square-wave bursts
       const pulses = [0, 0.18];
       pulses.forEach((offset) => {
         const osc = ctx.createOscillator();
@@ -32,14 +32,12 @@ function createAlarmEngine() {
         osc.start(ctx.currentTime + offset);
         osc.stop(ctx.currentTime + offset + 0.16);
       });
-    } catch {
-      // audio context unavailable
-    }
+    } catch {}
   }
 
   return {
     start() {
-      beep(); // immediate first beep
+      beep();
       intervalId = setInterval(beep, 700);
     },
     stop() {
@@ -51,32 +49,36 @@ function createAlarmEngine() {
   };
 }
 
-// ─── Helpers ──────────────────────────────────────────────────────────────────
 function formatTime(seconds) {
   const m = Math.floor(seconds / 60).toString().padStart(2, '0');
   const s = (seconds % 60).toString().padStart(2, '0');
   return `${m}:${s}`;
 }
 
-// ─── Component ────────────────────────────────────────────────────────────────
-export default function PowerNapOverlay({ isOpen, onClose }) {
+export default function PowerNapOverlay({ isOpen, onClose, onStatusChange }) {
   const [napMinutes, setNapMinutes] = useState(10);
-  const [timeLeft, setTimeLeft] = useState(10 * 60); // seconds
+  const [timeLeft, setTimeLeft] = useState(10 * 60);
   const [isActive, setIsActive] = useState(false);
   const [isRinging, setIsRinging] = useState(false);
   const [flashOn, setFlashOn] = useState(false);
+
+  useEffect(() => {
+    onStatusChange?.({
+      isActive,
+      isRinging,
+      timeStr: formatTime(timeLeft),
+    });
+  }, [isActive, isRinging, timeLeft, onStatusChange]);
 
   const intervalRef = useRef(null);
   const flashRef = useRef(null);
   const alarmRef = useRef(null);
 
-  // Lazily initialise alarm engine (client-side only)
   function getAlarm() {
     if (!alarmRef.current) alarmRef.current = createAlarmEngine();
     return alarmRef.current;
   }
 
-  // ── Cleanup on unmount ────────────────────────────────────────────────────
   useEffect(() => {
     return () => {
       clearInterval(intervalRef.current);
@@ -85,14 +87,12 @@ export default function PowerNapOverlay({ isOpen, onClose }) {
     };
   }, []);
 
-  // ── Reset state when overlay is closed ───────────────────────────────────
   useEffect(() => {
-    if (!isOpen) {
+    if (!isOpen && !isActive && !isRinging) {
       handleStop();
     }
   }, [isOpen]);
 
-  // ── Countdown tick ────────────────────────────────────────────────────────
   useEffect(() => {
     if (!isActive) return;
 
@@ -110,18 +110,16 @@ export default function PowerNapOverlay({ isOpen, onClose }) {
     return () => clearInterval(intervalRef.current);
   }, [isActive]);
 
-  // ── Flash effect while ringing ────────────────────────────────────────────
   useEffect(() => {
     if (!isRinging) {
       clearInterval(flashRef.current);
       setFlashOn(false);
       return;
     }
-    flashRef.current = setInterval(() => setFlashOn((f) => !f), 300);
+    flashRef.current = setInterval(() => setFlashOn((f) => !f), 320);
     return () => clearInterval(flashRef.current);
   }, [isRinging]);
 
-  // ── Handlers ──────────────────────────────────────────────────────────────
   function handleStart() {
     sound.playClick();
     const secs = Math.max(1, Math.min(180, napMinutes)) * 60;
@@ -151,6 +149,7 @@ export default function PowerNapOverlay({ isOpen, onClose }) {
   function handleDismiss() {
     sound.playClick();
     handleStop();
+    onClose?.();
   }
 
   function triggerAlarm() {
@@ -165,35 +164,35 @@ export default function PowerNapOverlay({ isOpen, onClose }) {
     setTimeLeft(val * 60);
   }
 
-  if (!isOpen) return null;
+  if (!isOpen && !isRinging) return null;
 
-  // ── Ringing State ─────────────────────────────────────────────────────────
   if (isRinging) {
     return (
       <div
-        className={`fixed inset-0 z-[70] flex flex-col items-center justify-center font-mono select-none transition-none ${
-          flashOn ? 'bg-white text-black' : 'bg-black text-white'
+        role="alertdialog"
+        aria-modal="true"
+        className={`fixed inset-0 z-[70] flex flex-col items-center justify-center font-mono select-none p-4 ${
+          flashOn ? 'bg-[#F3701E] text-[#1B1B1B]' : 'bg-[#1B1B1B] text-[#F7F0E8]'
         }`}
       >
-        <div className={`border-4 p-10 text-center shadow-[8px_8px_0px] transition-none ${
-          flashOn ? 'border-black shadow-black' : 'border-white shadow-white'
-        }`}>
-          <div className="font-pixel text-3xl sm:text-4xl tracking-widest mb-2 uppercase">
-            ⚠ WAKE UP ⚠
+        <div
+          className={`border-2 p-8 sm:p-10 text-center rounded-[3px] shadow-[6px_6px_0px_#000] max-w-md w-full ${
+            flashOn ? 'border-[#1B1B1B] bg-[#F7F0E8] text-[#1B1B1B]' : 'border-[#F3701E] bg-[#282828] text-[#F7F0E8]'
+          }`}
+        >
+          <div className="font-pixel text-xl sm:text-2xl tracking-wider mb-3 uppercase">
+            WAKE UP
           </div>
-          <div className="font-mono text-7xl sm:text-9xl font-bold tracking-widest mb-6">
+          <div className="font-mono text-6xl sm:text-8xl font-bold tracking-widest mb-4">
             00:00
           </div>
-          <div className="text-lg font-mono mb-8 tracking-wider uppercase">
-            NAP COMPLETE — ALARM ACTIVE
+          <div className="text-xs font-mono mb-6 uppercase tracking-wider opacity-85">
+            KAIRO Power Nap Complete — Alarm Active
           </div>
           <button
+            type="button"
             onClick={handleDismiss}
-            className={`px-8 py-4 border-4 font-pixel text-xl tracking-widest uppercase cursor-pointer transition-none ${
-              flashOn
-                ? 'border-black bg-black text-white hover:bg-white hover:text-black'
-                : 'border-white bg-white text-black hover:bg-black hover:text-white'
-            }`}
+            className="w-full py-3.5 px-6 border-2 border-[#1B1B1B] bg-[#F3701E] text-[#1B1B1B] font-pixel text-sm uppercase cursor-pointer shadow-[3px_3px_0px_#1B1B1B] hover:brightness-95"
           >
             [ WAKE UP / STOP ALARM ]
           </button>
@@ -202,138 +201,146 @@ export default function PowerNapOverlay({ isOpen, onClose }) {
     );
   }
 
-  // ── Active Countdown State ────────────────────────────────────────────────
   if (isActive) {
-    const pct = timeLeft / (napMinutes * 60);
+    const pct = (timeLeft / (napMinutes * 60)) * 100;
     return (
-      <div className="fixed inset-0 z-[70] bg-black text-white flex flex-col items-center justify-center font-mono select-none">
-        {/* Close / cancel via X in corner */}
-        <button
-          onClick={handleCancel}
-          className="absolute top-4 right-6 text-white font-pixel text-sm border border-white px-2 py-0.5 hover:bg-white hover:text-black cursor-pointer"
-          title="Cancel nap"
-        >
-          ✕ CLOSE
-        </button>
-
-        <div className="border-2 border-white p-10 text-center shadow-[6px_6px_0px_rgba(255,255,255,0.3)] max-w-lg w-full mx-4">
-          <div className="font-pixel text-xs tracking-widest uppercase text-neutral-400 mb-4">
-            ■ POWER NAP ACTIVE ■
+      <div
+        role="dialog"
+        aria-modal="true"
+        className="fixed inset-0 z-[70] bg-[#1B1B1B] text-[#F7F0E8] flex flex-col items-center justify-center font-mono select-none p-4"
+      >
+        <div className="border-2 border-[#4B607F] bg-[#282828] rounded-[3px] p-8 sm:p-10 text-center shadow-[6px_6px_0px_#000] max-w-lg w-full">
+          <div className="font-pixel text-xs tracking-widest uppercase text-[#9BB1D0] mb-4">
+            KAIRO POWER NAP ACTIVE
           </div>
 
-          {/* Giant countdown */}
-          <div className="font-mono text-8xl sm:text-[9rem] font-bold tracking-widest leading-none mb-2">
+          <div className="font-mono text-7xl sm:text-8xl font-bold tracking-widest leading-none mb-6 text-[#F7F0E8]">
             {formatTime(timeLeft)}
           </div>
 
-          {/* Progress bar */}
-          <div className="w-full border border-neutral-600 h-2 mt-6 mb-8">
+          <div className="w-full border border-[#4B607F] h-2.5 bg-[#1B1B1B] rounded-[2px] overflow-hidden mb-4">
             <div
-              className="h-full bg-white transition-all duration-1000"
-              style={{ width: `${pct * 100}%` }}
+              className="h-full bg-[#F3701E] transition-all duration-1000"
+              style={{ width: `${pct}%` }}
             />
           </div>
 
-          <div className="text-xs font-mono text-neutral-500 mb-6 tracking-wider">
-            NAP SET FOR {napMinutes} MIN — ALARM WILL SOUND AT 00:00
+          <div className="text-xs text-[#C7B8AA] mb-6">
+            Alarm sounds automatically when countdown reaches 00:00 ({napMinutes} min nap)
           </div>
 
-          <button
-            onClick={handleCancel}
-            className="px-6 py-2 border-2 border-white bg-black text-white font-pixel text-sm tracking-widest uppercase hover:bg-white hover:text-black cursor-pointer shadow-[3px_3px_0px_rgba(255,255,255,0.4)]"
-          >
-            [ CANCEL ]
-          </button>
+          <div className="flex items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                sound.playClick();
+                onClose?.();
+              }}
+              className="px-4 py-2 border border-[#9BB1D0] bg-[#1B1B1B] text-[#F7F0E8] hover:border-white font-mono text-xs rounded-[3px] cursor-pointer"
+            >
+              Minimize
+            </button>
+            <button
+              type="button"
+              onClick={handleCancel}
+              className="px-5 py-2 border border-[#F7F0E8] bg-[#1B1B1B] text-[#F7F0E8] hover:bg-[#F7F0E8] hover:text-[#1B1B1B] font-mono font-bold text-xs rounded-[3px] cursor-pointer"
+            >
+              Cancel Nap
+            </button>
+          </div>
         </div>
       </div>
     );
   }
 
-  // ── Setup State ───────────────────────────────────────────────────────────
   return (
-    <div className="fixed inset-0 z-[70] bg-black bg-opacity-80 flex items-center justify-center font-mono select-none">
-      <div className="bg-white border-4 border-black shadow-[8px_8px_0px_#000] p-8 max-w-sm w-full mx-4 relative">
-        {/* Close button */}
-        <button
-          onClick={() => { sound.playClick(); onClose(); }}
-          className="absolute top-3 right-3 border-2 border-black px-2 py-0 font-pixel text-xs hover:bg-black hover:text-white cursor-pointer"
-          title="Close"
-        >
-          ✕
-        </button>
+    <div
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-[70] bg-black/55 backdrop-blur-[1px] flex items-center justify-center p-3 font-mono select-none"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose?.();
+      }}
+    >
+      <div className="w-full max-w-sm">
+        <RetroWindow title="POWER NAP TIMER" subtitle="ALARM" icon="💤" onClose={onClose}>
+          <div className="space-y-4">
+            <p className="text-xs text-[var(--kairo-muted)]">
+              Set a distraction-free nap countdown. A looping alert sounds when time expires.
+            </p>
 
-        {/* Header */}
-        <div className="mb-6">
-          <div className="font-pixel text-xs tracking-widest text-neutral-500 mb-1 uppercase">
-            ■ POWER NAP TIMER ■
-          </div>
-          <div className="font-pixel text-xl font-bold tracking-wide uppercase">
-            [zZ] SET NAP DURATION
-          </div>
-          <div className="text-[11px] font-mono text-neutral-500 mt-1">
-            Alarm sounds when countdown reaches 00:00
-          </div>
-        </div>
+            {/* Focal Preview Clock */}
+            <div className="border-2 border-[var(--kairo-border-strong)] bg-[var(--kairo-term-bg)] text-[var(--kairo-term-fg)] rounded-[var(--kairo-radius)] text-center py-4 font-mono text-5xl font-bold tracking-widest">
+              {formatTime(napMinutes * 60)}
+            </div>
 
-        {/* Minute input */}
-        <div className="mb-6">
-          <label className="block text-xs font-pixel tracking-widest uppercase mb-2">
-            NAP DURATION (MINUTES)
-          </label>
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() => { const v = Math.max(1, napMinutes - 5); setNapMinutes(v); setTimeLeft(v * 60); }}
-              className="border-2 border-black px-3 py-1 font-pixel text-sm hover:bg-black hover:text-white cursor-pointer"
-            >
-              −5
-            </button>
-            <input
-              type="number"
-              min="1"
-              max="180"
-              value={napMinutes}
-              onChange={handleNapMinutesChange}
-              className="border-2 border-black text-center font-mono text-2xl font-bold w-20 py-1 outline-none focus:border-black"
-            />
-            <button
-              onClick={() => { const v = Math.min(180, napMinutes + 5); setNapMinutes(v); setTimeLeft(v * 60); }}
-              className="border-2 border-black px-3 py-1 font-pixel text-sm hover:bg-black hover:text-white cursor-pointer"
-            >
-              +5
-            </button>
-          </div>
-        </div>
-
-        {/* Quick presets */}
-        <div className="mb-6">
-          <div className="text-[10px] font-pixel tracking-widest uppercase text-neutral-500 mb-2">QUICK PRESETS</div>
-          <div className="flex flex-wrap gap-2">
-            {[5, 10, 15, 20, 30, 45].map((m) => (
-              <button
-                key={m}
-                onClick={() => { sound.playClick(); setNapMinutes(m); setTimeLeft(m * 60); }}
-                className={`border border-black px-2 py-0.5 font-pixel text-[10px] cursor-pointer hover:bg-black hover:text-white ${
-                  napMinutes === m ? 'bg-black text-white' : 'bg-white'
-                }`}
+            {/* Duration Input */}
+            <div className="flex items-center justify-between gap-2">
+              <RetroButton
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  const v = Math.max(1, napMinutes - 5);
+                  setNapMinutes(v);
+                  setTimeLeft(v * 60);
+                }}
               >
-                {m}m
-              </button>
-            ))}
+                -5m
+              </RetroButton>
+
+              <div className="flex items-center gap-2">
+                <input
+                  type="number"
+                  min="1"
+                  max="180"
+                  value={napMinutes}
+                  onChange={handleNapMinutesChange}
+                  aria-label="Nap duration in minutes"
+                  className="border border-[var(--kairo-border-strong)] bg-[var(--kairo-elevated)] text-[var(--kairo-fg)] rounded-[var(--kairo-radius)] text-center font-mono text-lg font-bold w-20 py-1 outline-none"
+                />
+                <span className="text-xs text-[var(--kairo-muted)]">min</span>
+              </div>
+
+              <RetroButton
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  const v = Math.min(180, napMinutes + 5);
+                  setNapMinutes(v);
+                  setTimeLeft(v * 60);
+                }}
+              >
+                +5m
+              </RetroButton>
+            </div>
+
+            {/* Presets */}
+            <div className="flex flex-wrap gap-1.5">
+              {[5, 10, 15, 20, 30, 45].map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => {
+                    sound.playClick();
+                    setNapMinutes(m);
+                    setTimeLeft(m * 60);
+                  }}
+                  className={`border px-2.5 py-1 text-xs font-semibold rounded-[var(--kairo-radius)] cursor-pointer ${
+                    napMinutes === m
+                      ? 'bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)] border-[var(--kairo-border-strong)]'
+                      : 'bg-[var(--kairo-elevated)] text-[var(--kairo-fg)] border-[var(--kairo-border-subtle)]'
+                  }`}
+                >
+                  {m}m
+                </button>
+              ))}
+            </div>
+
+            <RetroButton variant="accent" size="lg" onClick={handleStart} className="w-full">
+              Start Power Nap
+            </RetroButton>
           </div>
-        </div>
-
-        {/* Preview time */}
-        <div className="border border-black bg-black text-white text-center py-3 mb-6 font-mono text-4xl font-bold tracking-widest">
-          {formatTime(napMinutes * 60)}
-        </div>
-
-        {/* Start button */}
-        <button
-          onClick={handleStart}
-          className="w-full border-4 border-black bg-black text-white font-pixel text-sm py-3 tracking-widest uppercase hover:bg-white hover:text-black cursor-pointer shadow-[4px_4px_0px_rgba(0,0,0,0.3)] active:translate-x-[2px] active:translate-y-[2px]"
-        >
-          [ START NAP ]
-        </button>
+        </RetroWindow>
       </div>
     </div>
   );

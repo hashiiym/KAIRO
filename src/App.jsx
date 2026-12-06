@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import RetroMenuBar from './components/RetroMenuBar';
 import RetroWindow from './components/RetroWindow';
 import TaskDesk from './components/TaskDesk';
@@ -10,24 +10,109 @@ import ApiGuideModal from './components/ApiGuideModal';
 import RetroAlertModal from './components/RetroAlertModal';
 import HelpModal from './components/HelpModal';
 import RetroPomodoro from './RetroPomodoro';
-import SyllabusDesk from './SyllabusDesk';
+import SyllabusDesk, { INITIAL_SYLLABUS } from './SyllabusDesk';
 import ChatDesk from './ChatDesk';
 import PowerNapOverlay from './PowerNapOverlay';
-import { storage } from './utils/storage';
+import CourseDesk from './CourseDesk';
+import RetroButton from './components/ui/RetroButton';
+import { storage, supabase } from './utils/storage';
 import { notifications } from './utils/notifications';
 import { googleCalendar } from './utils/googleCalendar';
 import { sound } from './utils/audio';
-import { CheckSquare, Calendar as CalendarIcon, Cpu, HelpCircle, Layers } from 'lucide-react';
+import {
+  importTasksCsvFile,
+  exportTasksToJson,
+  wipeAllUserTasks,
+} from './utils/taskActions';
+import {
+  getSavedTheme,
+  getSavedDensity,
+  applyThemePreferences,
+} from './utils/theme';
+import {
+  LayoutGrid,
+  CheckSquare,
+  Calendar as CalendarIcon,
+  Tv,
+  BookOpen,
+  Terminal,
+  Plus,
+  ChevronDown,
+  Check,
+} from 'lucide-react';
+
+const WORKSPACE_VIEWS = [
+  {
+    id: 'workspace',
+    label: 'Workspace',
+    subtitle: 'Tasks & calendar in synchronized split view.',
+    menuHint: 'Dual-split tasks & calendar',
+    icon: LayoutGrid,
+  },
+  {
+    id: 'tasks',
+    label: 'Tasks',
+    subtitle: 'Priorities, deadlines, and focused execution.',
+    menuHint: 'Focused task list',
+    icon: CheckSquare,
+  },
+  {
+    id: 'calendar',
+    label: 'Calendar',
+    subtitle: 'Schedule, study sessions, and Google Calendar.',
+    menuHint: 'Month, week & day agenda',
+    icon: CalendarIcon,
+  },
+  {
+    id: 'classroom',
+    label: 'Classroom',
+    subtitle: 'Learn at your own pace.',
+    menuHint: 'Course lobby & video player',
+    icon: Tv,
+  },
+  {
+    id: 'syllabus',
+    label: 'Syllabus',
+    subtitle: 'Two-step learned & revised topic mastery.',
+    menuHint: 'Academic progress tracker',
+    icon: BookOpen,
+  },
+];
 
 export default function App() {
+  // Appearance & Density State
+  const [theme, setTheme] = useState(() => getSavedTheme());
+  const [density, setDensity] = useState(() => getSavedDensity());
+
+  useEffect(() => {
+    applyThemePreferences(theme, density);
+  }, [theme, density]);
+
+  // Single coordinated dropdown state ('file' | 'view' | 'workspace-nav' | null)
+  const [activeMenu, setActiveMenu] = useState(null);
+  const viewSelectorRef = useRef(null);
+  const globalCsvInputRef = useRef(null);
+
   // Application State
   const [tasks, setTasks] = useState(() => storage.getTasks());
   const [googleEvents, setGoogleEvents] = useState(() => googleCalendar.getEvents());
   const [user, setUser] = useState(() => storage.getUser());
   const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().split('T')[0]);
-  const [activeCalendarView, setActiveCalendarView] = useState('month'); // 'month', 'week', 'day'
-  const [activeDeskTab, setActiveDeskTab] = useState('dual'); // 'dual', 'tasks', 'calendar'
+  const [activeCalendarView, setActiveCalendarView] = useState('month');
+  const [activeDeskTab, setActiveDeskTab] = useState('workspace');
   const [notificationPermission, setNotificationPermission] = useState(notifications.permission);
+  const [globalStatusBanner, setGlobalStatusBanner] = useState('');
+
+  // Resizable Workspace Split (default 35:65 Task/Calendar ratio)
+  const [splitRatio, setSplitRatio] = useState(() => {
+    try {
+      const saved = Number(localStorage.getItem('kairo_split_ratio'));
+      if (saved >= 25 && saved <= 60) return saved;
+    } catch {}
+    return 35;
+  });
+  const splitContainerRef = useRef(null);
+  const isResizingRef = useRef(false);
 
   // Modals state
   const [isTaskModalOpen, setIsTaskModalOpen] = useState(false);
@@ -39,21 +124,117 @@ export default function App() {
   const [isHelpModalOpen, setIsHelpModalOpen] = useState(false);
   const [currentAlert, setCurrentAlert] = useState(null);
 
-  // Draggable Pomodoro Flip Clock popup state
+  // Pomodoro & Power Nap state (kept mounted across tabs)
   const [isPomodoroOpen, setIsPomodoroOpen] = useState(false);
   const [pomodoroTimeStr, setPomodoroTimeStr] = useState('25:00');
   const [isPomodoroRunning, setIsPomodoroRunning] = useState(false);
 
-  // Academic Syllabus Desk overlay/modal state
-  const [isSyllabusOpen, setIsSyllabusOpen] = useState(false);
-
-  // Retro AI Task Manager Chat Desk overlay state
   const [isChatOpen, setIsChatOpen] = useState(false);
-
-  // Power Nap countdown alarm overlay state
   const [isNapOpen, setIsNapOpen] = useState(false);
+  const [napStatus, setNapStatus] = useState({
+    isActive: false,
+    isRinging: false,
+    timeStr: '10:00',
+  });
 
-  // Initialize storage listeners & real-time sync
+  // Shared Syllabus & Classroom Target state
+  const [syllabusItems, setSyllabusItems] = useState(() => {
+    try {
+      const saved = localStorage.getItem('retrocal_syllabus_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {}
+    return INITIAL_SYLLABUS;
+  });
+  const [classroomTarget, setClassroomTarget] = useState(null);
+
+  const isViewSelectorOpen = activeMenu === 'workspace-nav';
+
+  // Close workspace view selector on outside click, Escape, or arrow keys
+  useEffect(() => {
+    if (!isViewSelectorOpen) return;
+
+    const handleOutside = (e) => {
+      if (viewSelectorRef.current && !viewSelectorRef.current.contains(e.target)) {
+        setActiveMenu(null);
+      }
+    };
+
+    const handleKey = (e) => {
+      if (e.key === 'Escape') {
+        setActiveMenu(null);
+        return;
+      }
+      if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && viewSelectorRef.current) {
+        const items = Array.from(
+          viewSelectorRef.current.querySelectorAll('[role="menuitem"]')
+        );
+        if (items.length === 0) return;
+        const idx = items.indexOf(document.activeElement);
+        e.preventDefault();
+        if (e.key === 'ArrowDown') items[(idx + 1) % items.length]?.focus();
+        else items[(idx - 1 + items.length) % items.length]?.focus();
+      }
+    };
+
+    window.addEventListener('mousedown', handleOutside);
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      window.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, [isViewSelectorOpen]);
+
+  const loadSyllabusData = async () => {
+    try {
+      if (supabase) {
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
+        const userId = session?.user?.id || null;
+
+        let query = supabase
+          .from('syllabus')
+          .select('*')
+          .order('sort_order', { ascending: true });
+        if (userId) query = query.eq('user_id', userId);
+
+        let { data, error } = await query;
+        if (error) {
+          let fallbackQuery = supabase
+            .from('syllabus')
+            .select('*')
+            .order('subject', { ascending: true })
+            .order('module_name', { ascending: true });
+          if (userId) fallbackQuery = fallbackQuery.eq('user_id', userId);
+          const fallbackRes = await fallbackQuery;
+          data = fallbackRes.data;
+          error = fallbackRes.error;
+        }
+
+        if (!error && Array.isArray(data) && data.length > 0) {
+          setSyllabusItems(data);
+          try {
+            localStorage.setItem('retrocal_syllabus_v1', JSON.stringify(data));
+          } catch {}
+          return;
+        }
+      }
+
+      const saved = localStorage.getItem('retrocal_syllabus_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setSyllabusItems(parsed);
+        }
+      }
+    } catch (err) {
+      console.warn('App syllabus load error:', err);
+    }
+  };
+
   useEffect(() => {
     const unsubTasks = storage.subscribe((updatedTasks) => {
       setTasks(updatedTasks);
@@ -67,46 +248,105 @@ export default function App() {
       setCurrentAlert(alertObj);
     });
 
-    // Start background task reminder checker
     notifications.startTaskReminderCheck(() => storage.getTasks());
+    loadSyllabusData();
+
+    const handleSyllabusUpdated = (e) => {
+      if (Array.isArray(e?.detail)) {
+        setSyllabusItems(e.detail);
+      } else {
+        loadSyllabusData();
+      }
+    };
+    window.addEventListener('retrocal_syllabus_updated', handleSyllabusUpdated);
+
+    let authSubscription = null;
+    if (supabase) {
+      const { data } = supabase.auth.onAuthStateChange(() => {
+        loadSyllabusData();
+      });
+      authSubscription = data?.subscription || null;
+    }
 
     return () => {
       unsubTasks();
       unsubGCal();
       unsubAlerts();
       notifications.stopTaskReminderCheck();
+      window.removeEventListener('retrocal_syllabus_updated', handleSyllabusUpdated);
+      authSubscription?.unsubscribe();
     };
   }, []);
 
-  // Request browser push notification
+  const handleStartResize = (e) => {
+    e.preventDefault();
+    isResizingRef.current = true;
+
+    const onMove = (moveEvt) => {
+      if (!isResizingRef.current || !splitContainerRef.current) return;
+      const rect = splitContainerRef.current.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const rawPct = ((moveEvt.clientX - rect.left) / rect.width) * 100;
+      const clamped = Math.max(25, Math.min(60, Math.round(rawPct)));
+      setSplitRatio(clamped);
+      try {
+        localStorage.setItem('kairo_split_ratio', String(clamped));
+      } catch {}
+    };
+
+    const onUp = () => {
+      isResizingRef.current = false;
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  const handleSyllabusChange = (nextItems) => {
+    setSyllabusItems(nextItems);
+    try {
+      localStorage.setItem('retrocal_syllabus_v1', JSON.stringify(nextItems));
+    } catch {}
+  };
+
+  const handleOpenClassroomTopic = (syllabusItem) => {
+    if (!syllabusItem) return;
+    setClassroomTarget({
+      subject: syllabusItem.subject,
+      topicId: syllabusItem.id,
+      nonce: Date.now(),
+    });
+    setActiveDeskTab('classroom');
+  };
+
+  const handleSelectTab = (tabId) => {
+    if (tabId === 'classroom') {
+      setClassroomTarget(null);
+    }
+    setActiveDeskTab(tabId);
+  };
+
   const handleRequestNotification = async () => {
     const result = await notifications.requestPermission();
     setNotificationPermission(result);
   };
 
-  // Task Operations
-  const handleAddTask = (taskData) => {
-    storage.addTask(taskData);
-  };
-
-  const handleUpdateTask = (id, updates) => {
-    storage.updateTask(id, updates);
-  };
-
-  const handleDeleteTask = (id) => {
-    storage.deleteTask(id);
-  };
-
-  const handleClearCompleted = () => {
-    storage.clearCompleted();
-  };
-
-  const handleImportTasks = (newTasks) => {
-    storage.addTasks(newTasks);
-  };
+  const handleUpdateTask = (id, updates) => storage.updateTask(id, updates);
+  const handleDeleteTask = (id) => storage.deleteTask(id);
+  const handleClearCompleted = () => storage.clearCompleted();
+  const handleImportTasks = (newTasks) => storage.addTasks(newTasks);
 
   const handleOpenEditTask = (task) => {
     setEditingTask(task);
+    setIsTaskModalOpen(true);
+  };
+
+  const handleOpenNewTask = () => {
+    sound.playClick();
+    setEditingTask(null);
+    setModalDefaultTime('10:00');
     setIsTaskModalOpen(true);
   };
 
@@ -125,33 +365,83 @@ export default function App() {
     }
   };
 
+  // Shared File Menu Data Handlers (reusing utils/taskActions.js)
+  const handleTriggerGlobalCsv = () => {
+    if (globalCsvInputRef.current) {
+      globalCsvInputRef.current.value = '';
+      globalCsvInputRef.current.click();
+    }
+  };
+
+  const handleGlobalCsvChange = (e) => {
+    const file = e?.target?.files?.[0];
+    if (!file) return;
+    importTasksCsvFile(file, {
+      onComplete: (newTasks, combined) => {
+        setTasks(combined);
+        setGlobalStatusBanner(`Imported ${newTasks.length} tasks (${newTasks[0].tag}).`);
+        setTimeout(() => setGlobalStatusBanner(''), 5000);
+      },
+      onError: (msg) => {
+        setGlobalStatusBanner(msg);
+        setTimeout(() => setGlobalStatusBanner(''), 5000);
+      },
+    });
+  };
+
+  const handleGlobalExportJson = () => exportTasksToJson(tasks);
+
+  const handleGlobalWipeTasks = async () => {
+    const wiped = await wipeAllUserTasks();
+    if (!wiped) return;
+    setTasks([]);
+    setGlobalStatusBanner('All tasks wiped.');
+    setTimeout(() => setGlobalStatusBanner(''), 5000);
+  };
+
+  const activeViewMeta =
+    WORKSPACE_VIEWS.find((v) => v.id === activeDeskTab) || WORKSPACE_VIEWS[0];
+  const ActiveViewIcon = activeViewMeta.icon;
+
   return (
-    <div className="min-h-screen flex flex-col retro-desktop-bg">
-      {/* Top Retro Menu Bar */}
+    <div className="min-h-screen flex flex-col retro-desktop-bg overflow-x-hidden">
+      {/* Hidden shared CSV file input for File > Import CSV */}
+      <input
+        ref={globalCsvInputRef}
+        type="file"
+        accept=".csv"
+        onChange={handleGlobalCsvChange}
+        className="hidden"
+      />
+
+      {/* Minimal Global System Toolbar */}
       <RetroMenuBar
+        activeMenu={activeMenu}
+        setActiveMenu={setActiveMenu}
+        onNewTask={handleOpenNewTask}
+        onImportCsv={handleTriggerGlobalCsv}
+        onExportJson={handleGlobalExportJson}
+        onWipeTasks={handleGlobalWipeTasks}
         onOpenAuth={() => setIsAuthModalOpen(true)}
         onOpenGoogleSync={() => setIsGoogleSyncModalOpen(true)}
         onOpenApiGuide={() => setIsApiGuideModalOpen(true)}
         onOpenHelp={() => setIsHelpModalOpen(true)}
-        activeView={activeCalendarView}
-        setActiveView={setActiveCalendarView}
+        activeDeskTab={activeDeskTab}
+        onSelectDeskTab={handleSelectTab}
         notificationPermission={notificationPermission}
         onRequestNotification={handleRequestNotification}
-        user={user}
-        isGCalConnected={googleCalendar.connected}
-        isPomodoroOpen={isPomodoroOpen}
-        onTogglePomodoro={() => setIsPomodoroOpen(!isPomodoroOpen)}
+        onTogglePomodoro={() => setIsPomodoroOpen((prev) => !prev)}
         pomodoroTimeStr={pomodoroTimeStr}
         isPomodoroRunning={isPomodoroRunning}
-        isSyllabusOpen={isSyllabusOpen}
-        onToggleSyllabus={() => setIsSyllabusOpen(!isSyllabusOpen)}
-        isChatOpen={isChatOpen}
-        onToggleChat={() => setIsChatOpen(!isChatOpen)}
-        isNapOpen={isNapOpen}
-        onToggleNap={() => setIsNapOpen(!isNapOpen)}
+        onToggleNap={() => setIsNapOpen((prev) => !prev)}
+        napStatus={napStatus}
+        theme={theme}
+        onThemeChange={setTheme}
+        density={density}
+        onDensityChange={setDensity}
       />
 
-      {/* Draggable Retro Pomodoro Flip Clock Window */}
+      {/* Draggable Focus Pomodoro Timer (persists across tabs) */}
       <RetroPomodoro
         isOpen={isPomodoroOpen}
         onClose={() => setIsPomodoroOpen(false)}
@@ -161,192 +451,336 @@ export default function App() {
         }}
       />
 
-      {/* Main Workspace Desktop Area */}
-      <main className="flex-1 max-w-7xl w-full mx-auto p-2 sm:p-4 space-y-4">
-        
-        {/* Workspace Desktop Header & Switcher */}
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 border-2 border-black bg-white p-2.5 shadow-[3px_3px_0px_#000]">
-          <div>
+      {/* Main Workstation Container */}
+      <main className="flex-1 max-w-[1600px] w-full mx-auto p-[var(--kairo-desk-pad)] space-y-[var(--kairo-panel-gap)] min-w-0">
+        {globalStatusBanner && (
+          <div className="px-3.5 py-2 border border-[var(--kairo-border-strong)] bg-[var(--kairo-elevated)] rounded-[var(--kairo-radius)] text-xs font-mono font-semibold flex items-center justify-between gap-2">
+            <span>{globalStatusBanner}</span>
+            <button
+              type="button"
+              onClick={() => setGlobalStatusBanner('')}
+              className="text-[11px] text-[var(--kairo-muted)] hover:text-[var(--kairo-fg)] cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        {/* Workspace Header: Heading left, exactly 3 controls right */}
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 border-2 border-[var(--kairo-border-strong)] bg-[var(--kairo-surface)] rounded-[var(--kairo-radius)] px-4 py-3 shadow-[var(--kairo-shadow)]">
+          {/* Left: Contextual Page Title & Description */}
+          <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <span className="font-pixel text-xs sm:text-sm font-bold">
-                RETROCAL DESK WORKSTATION
-              </span>
-              <span className="text-[10px] bg-black text-white px-1.5 py-0.5 font-mono">
-                B&W MONOCHROME
+              <h1 className="font-pixel text-base sm:text-lg font-bold text-[var(--kairo-fg)] tracking-wide">
+                {activeViewMeta.label}
+              </h1>
+              <span className="text-[10px] font-mono text-[var(--kairo-muted)] hidden xl:inline">
+                — Own your time.
               </span>
             </div>
-            <p className="text-[11px] font-mono text-neutral-600 mt-0.5">
-              Distraction-free productivity with cloud sync & external calendar overlay.
+            <p className="text-xs font-mono text-[var(--kairo-muted)] truncate">
+              {activeViewMeta.subtitle}
             </p>
           </div>
 
-          {/* Desktop Layout Toggles: Dual Split, Tasks Only, Calendar Only */}
-          <div className="flex items-center gap-1 w-full sm:w-auto">
+          {/* Right: Exactly 3 Main Controls -> [ Workspace ▾ ] [ + New Task ] [ >_ KAIRO AI ] */}
+          <div className="flex flex-wrap items-center justify-start sm:justify-end gap-2.5 shrink-0">
+            {/* Control 1: Compact View Selector Dropdown */}
+            <div ref={viewSelectorRef} className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  sound.playClick();
+                  setActiveMenu((curr) => (curr === 'workspace-nav' ? null : 'workspace-nav'));
+                }}
+                aria-expanded={isViewSelectorOpen}
+                aria-haspopup="menu"
+                aria-label="Switch workstation view"
+                className={`h-8 px-3 border-[1.5px] border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] font-mono text-xs font-semibold shadow-[var(--kairo-shadow-sm)] flex items-center gap-1.5 cursor-pointer transition-colors duration-150 ${
+                  isViewSelectorOpen
+                    ? 'bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)]'
+                    : 'bg-[var(--kairo-elevated)] text-[var(--kairo-fg)] hover:bg-[var(--kairo-primary)] hover:text-[var(--kairo-primary-fg)]'
+                }`}
+              >
+                <ActiveViewIcon className="w-3.5 h-3.5 shrink-0" />
+                <span>{activeViewMeta.label}</span>
+                <ChevronDown className="w-3.5 h-3.5 opacity-75 shrink-0" />
+              </button>
+
+              {isViewSelectorOpen && (
+                <div
+                  role="menu"
+                  aria-label="Workstation views"
+                  className="absolute left-0 sm:left-auto sm:right-0 top-full mt-1.5 w-64 max-w-[calc(100vw-24px)] bg-[var(--kairo-elevated)] border border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] shadow-[var(--kairo-shadow)] z-50 py-1.5 text-xs font-mono text-[var(--kairo-fg)]"
+                >
+                  {WORKSPACE_VIEWS.map((view) => {
+                    const ViewIcon = view.icon;
+                    const isActive = activeDeskTab === view.id;
+                    return (
+                      <button
+                        key={view.id}
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          sound.playClick();
+                          handleSelectTab(view.id);
+                          setActiveMenu(null);
+                        }}
+                        className={`w-full text-left px-3 py-2 flex items-center justify-between gap-2 cursor-pointer transition-colors duration-150 ${
+                          isActive
+                            ? 'bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)]'
+                            : 'hover:bg-[var(--kairo-surface)]'
+                        }`}
+                      >
+                        <div className="flex items-start gap-2.5 min-w-0">
+                          <ViewIcon className="w-4 h-4 mt-0.5 shrink-0" />
+                          <div className="min-w-0">
+                            <div className="font-semibold leading-tight">{view.label}</div>
+                            <div
+                              className={`text-[10px] truncate mt-0.5 ${
+                                isActive ? 'opacity-85' : 'text-[var(--kairo-muted)]'
+                              }`}
+                            >
+                              {view.menuHint}
+                            </div>
+                          </div>
+                        </div>
+                        {isActive && <Check className="w-3.5 h-3.5 shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Control 2: Orange New Task Primary CTA */}
+            <RetroButton variant="accent" size="sm" onClick={handleOpenNewTask}>
+              <Plus className="w-3.5 h-3.5" />
+              <span>New Task</span>
+            </RetroButton>
+
+            {/* Control 3: Carbon-Black KAIRO AI Terminal Trigger */}
             <button
-              onClick={() => { sound.playClick(); setActiveDeskTab('dual'); }}
-              className={`px-2 py-1 text-[11px] font-pixel border border-black flex-1 sm:flex-none ${activeDeskTab === 'dual' ? 'bg-black text-white' : 'bg-white hover:bg-neutral-100'}`}
-              title="Dual split desk view"
+              type="button"
+              onClick={() => {
+                sound.playClick();
+                setActiveMenu(null);
+                setIsChatOpen((prev) => !prev);
+              }}
+              className="h-8 px-3 border-[1.5px] border-[var(--kairo-border-strong)] bg-[var(--kairo-term-bg)] text-[var(--kairo-term-fg)] hover:border-[var(--kairo-accent)] rounded-[var(--kairo-radius)] shadow-[var(--kairo-shadow-sm)] font-mono text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors duration-150 shrink-0"
+              title="Open KAIRO AI Dual-Engine Terminal"
             >
-              DUAL SPLIT
-            </button>
-            <button
-              onClick={() => { sound.playClick(); setActiveDeskTab('tasks'); }}
-              className={`px-2 py-1 text-[11px] font-pixel border border-black flex-1 sm:flex-none ${activeDeskTab === 'tasks' ? 'bg-black text-white' : 'bg-white hover:bg-neutral-100'}`}
-              title="To-Do List focus"
-            >
-              TASKS
-            </button>
-            <button
-              onClick={() => { sound.playClick(); setActiveDeskTab('calendar'); }}
-              className={`px-2 py-1 text-[11px] font-pixel border border-black flex-1 sm:flex-none ${activeDeskTab === 'calendar' ? 'bg-black text-white' : 'bg-white hover:bg-neutral-100'}`}
-              title="Visual Calendar focus"
-            >
-              CALENDAR
-            </button>
-            <div className="h-4 border-l border-black mx-0.5 hidden sm:inline-block"></div>
-            <button
-              onClick={() => { sound.playClick(); setIsSyllabusOpen(!isSyllabusOpen); }}
-              className={`px-2 py-1 text-[11px] font-pixel border border-black flex items-center gap-1.5 shadow-[1px_1px_0px_#000] active:translate-x-[1px] active:translate-y-[1px] ${
-                isSyllabusOpen ? 'bg-black text-white font-bold' : 'bg-white hover:bg-black hover:text-white'
-              }`}
-              title="Academic Syllabus & Revision Tracker"
-            >
-              <span>📚</span>
-              <span>SYLLABUS</span>
-            </button>
-            <button
-              onClick={() => { sound.playClick(); setIsChatOpen(!isChatOpen); }}
-              className={`px-2 py-1 text-[11px] font-pixel border border-black flex items-center gap-1.5 shadow-[1px_1px_0px_#000] active:translate-x-[1px] active:translate-y-[1px] ${
-                isChatOpen ? 'bg-black text-white font-bold' : 'bg-white hover:bg-black hover:text-white'
-              }`}
-              title="Groq AI Task Manager & Study Schedule Optimizer"
-            >
-              <span>🤖</span>
-              <span>[&gt;] AI TERMINAL</span>
-            </button>
-            <button
-              onClick={() => { sound.playClick(); setIsNapOpen(!isNapOpen); }}
-              className={`px-2 py-1 text-[11px] font-pixel border border-black flex items-center gap-1.5 shadow-[1px_1px_0px_#000] active:translate-x-[1px] active:translate-y-[1px] ${
-                isNapOpen ? 'bg-black text-white font-bold' : 'bg-white hover:bg-black hover:text-white'
-              }`}
-              title="Power Nap Countdown Alarm"
-            >
-              <span>💤</span>
-              <span>[zZ] NAP</span>
+              <Terminal
+                className={`w-3.5 h-3.5 ${
+                  theme === 'classic-mono' ? 'text-white' : 'text-[var(--kairo-accent)]'
+                }`}
+              />
+              <span>KAIRO AI</span>
             </button>
           </div>
         </div>
 
-        {/* Windows Container */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-          
-          {/* WINDOW 1: TO-DO TASK MANAGEMENT (Width: 5 cols in dual or 12 in tasks-only) */}
-          {(activeDeskTab === 'dual' || activeDeskTab === 'tasks') && (
-            <div className={`${activeDeskTab === 'dual' ? 'lg:col-span-5' : 'lg:col-span-12'}`}>
-              <RetroWindow
-                title="TASK DESK & TO-DO"
-                subtitle={`${tasks.filter(t => !t.completed).length} PENDING`}
-                icon="☑"
-                statusText={`TASKS FILE: ${tasks.length} RECORDS | SYNC: ONLINE`}
-                headerActions={
-                  <button
-                    onClick={() => {
-                      setEditingTask(null);
-                      setModalDefaultTime('10:00');
-                      setIsTaskModalOpen(true);
+        {/* Active View Content */}
+        {activeDeskTab === 'workspace' && (
+          <div
+            ref={splitContainerRef}
+            className="flex flex-col lg:flex-row items-start gap-[var(--kairo-panel-gap)] lg:gap-0 min-w-0"
+          >
+            {/* Left Panel: Task Desk (Initial 35%) */}
+            <div
+              className="w-full lg:w-auto lg:basis-[var(--kairo-split)] lg:shrink-0 min-w-0"
+              style={{ '--kairo-split': `${splitRatio}%` }}
+            >
+              <div className="lg:pr-1">
+                <RetroWindow
+                  title="TASK DESK"
+                  subtitle={`${tasks.filter((t) => !t.completed).length} PENDING`}
+                  icon="☑"
+                  statusText={`${tasks.length} tasks · cloud sync ready`}
+                  headerActions={
+                    <RetroButton variant="accent" size="xs" onClick={handleOpenNewTask}>
+                      <Plus className="w-3 h-3" />
+                      <span>New</span>
+                    </RetroButton>
+                  }
+                >
+                  <TaskDesk
+                    tasks={tasks}
+                    onImportTasks={handleImportTasks}
+                    onUpdateTask={handleUpdateTask}
+                    onDeleteTask={handleDeleteTask}
+                    onClearCompleted={handleClearCompleted}
+                    onEditTask={handleOpenEditTask}
+                    onNewTask={handleOpenNewTask}
+                    selectedDate={selectedDate}
+                    onSelectDate={setSelectedDate}
+                  />
+                </RetroWindow>
+              </div>
+            </div>
+
+            {/* Resizable Divider Handle (Desktop lg+) */}
+            <div
+              onPointerDown={handleStartResize}
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize task and calendar panels"
+              title="Drag to resize Workspace split"
+              className="hidden lg:flex w-4 self-stretch cursor-col-resize items-center justify-center group select-none shrink-0"
+            >
+              <div className="w-1 h-16 rounded-full bg-[var(--kairo-border-subtle)] group-hover:bg-[var(--kairo-accent)] transition-colors duration-150" />
+            </div>
+
+            {/* Right Panel: Calendar Desk (Initial 65%) */}
+            <div className="w-full lg:flex-1 min-w-0">
+              <div className="lg:pl-1">
+                <RetroWindow
+                  title="CALENDAR DESK"
+                  subtitle={activeCalendarView.toUpperCase()}
+                  icon="📅"
+                  statusText={`Selected: ${selectedDate} · G-Cal: ${googleEvents.length} events`}
+                  headerActions={
+                    <RetroButton
+                      variant="secondary"
+                      size="xs"
+                      onClick={() => setIsGoogleSyncModalOpen(true)}
+                    >
+                      Google Sync
+                    </RetroButton>
+                  }
+                >
+                  <CalendarDesk
+                    tasks={tasks}
+                    googleEvents={googleEvents}
+                    syllabusItems={syllabusItems}
+                    onOpenClassroomTopic={handleOpenClassroomTopic}
+                    activeView={activeCalendarView}
+                    setActiveView={setActiveCalendarView}
+                    selectedDate={selectedDate}
+                    onSelectDate={setSelectedDate}
+                    onQuickAddTaskOnDate={handleQuickAddTaskOnDate}
+                    onOpenGoogleSync={() => setIsGoogleSyncModalOpen(true)}
+                    onToggleTask={(task) => {
+                      handleUpdateTask(task.id, { completed: !task.completed });
                     }}
-                    className="retro-btn px-2 py-0.5 text-[9px] font-pixel"
-                    title="Detailed Task Creator"
-                  >
-                    + NEW
-                  </button>
-                }
-              >
-                <TaskDesk
-                  tasks={tasks}
-                  onAddTask={handleAddTask}
-                  onImportTasks={handleImportTasks}
-                  onUpdateTask={handleUpdateTask}
-                  onDeleteTask={handleDeleteTask}
-                  onClearCompleted={handleClearCompleted}
-                  onEditTask={handleOpenEditTask}
-                  selectedDate={selectedDate}
-                  onSelectDate={setSelectedDate}
-                />
-              </RetroWindow>
+                    onEditTask={handleOpenEditTask}
+                  />
+                </RetroWindow>
+              </div>
             </div>
-          )}
-
-          {/* WINDOW 2: VISUAL CALENDAR (Width: 7 cols in dual or 12 in cal-only) */}
-          {(activeDeskTab === 'dual' || activeDeskTab === 'calendar') && (
-            <div className={`${activeDeskTab === 'dual' ? 'lg:col-span-7' : 'lg:col-span-12'}`}>
-              <RetroWindow
-                title="CALENDAR DESK"
-                subtitle={activeCalendarView.toUpperCase()}
-                icon="📅"
-                statusText={`SELECTED DATE: ${selectedDate} | G-CAL: ${googleEvents.length} EVENTS`}
-                headerActions={
-                  <button
-                    onClick={() => setIsGoogleSyncModalOpen(true)}
-                    className="retro-btn px-2 py-0.5 text-[9px] font-pixel"
-                    title="Google Calendar API Manager"
-                  >
-                    GOOGLE SYNC
-                  </button>
-                }
-              >
-                <CalendarDesk
-                  tasks={tasks}
-                  googleEvents={googleEvents}
-                  activeView={activeCalendarView}
-                  setActiveView={setActiveCalendarView}
-                  selectedDate={selectedDate}
-                  onSelectDate={setSelectedDate}
-                  onQuickAddTaskOnDate={handleQuickAddTaskOnDate}
-                  onOpenGoogleSync={() => setIsGoogleSyncModalOpen(true)}
-                  onToggleTask={(task) => {
-                    handleUpdateTask(task.id, { completed: !task.completed });
-                  }}
-                  onEditTask={handleOpenEditTask}
-                />
-              </RetroWindow>
-            </div>
-          )}
-
-        </div>
-
-        {/* Bottom System Info & Architecture Banner */}
-        <div className="border-2 border-black bg-white p-3 shadow-[2px_2px_0px_#000] flex flex-col md:flex-row items-start md:items-center justify-between gap-3 font-mono text-xs">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <span className="font-pixel text-[11px] font-bold">&gt; PRD COMPLIANCE SPECIFICATION</span>
-              <span className="border border-black px-1 text-[10px] bg-neutral-100 font-bold">STRICT B&W</span>
-            </div>
-            <p className="text-[11px] text-neutral-600">
-              Supabase/Firebase multi-device sync ready · Google Calendar REST API v3 connected · Web Push reminders active.
-            </p>
           </div>
+        )}
 
-          <div className="flex items-center gap-2 flex-wrap">
-            <button
-              onClick={() => { sound.playClick(); setIsApiGuideModalOpen(true); }}
-              className="retro-btn px-3 py-1 text-xs font-pixel flex items-center gap-1.5"
-            >
-              <Cpu className="w-3.5 h-3.5" />
-              <span>WHICH APIS ARE REQUIRED?</span>
-            </button>
-            <button
-              onClick={() => { sound.playClick(); setIsHelpModalOpen(true); }}
-              className="px-3 py-1 border border-black bg-neutral-100 hover:bg-black hover:text-white text-xs font-mono"
-            >
-              ABOUT / HELP
-            </button>
-          </div>
-        </div>
+        {activeDeskTab === 'tasks' && (
+          <RetroWindow
+            title="TASK DESK"
+            subtitle={`${tasks.filter((t) => !t.completed).length} PENDING`}
+            icon="☑"
+            statusText={`${tasks.length} tasks · cloud sync ready`}
+            headerActions={
+              <RetroButton variant="accent" size="xs" onClick={handleOpenNewTask}>
+                <Plus className="w-3 h-3" />
+                <span>New Task</span>
+              </RetroButton>
+            }
+          >
+            <TaskDesk
+              tasks={tasks}
+              onImportTasks={handleImportTasks}
+              onUpdateTask={handleUpdateTask}
+              onDeleteTask={handleDeleteTask}
+              onClearCompleted={handleClearCompleted}
+              onEditTask={handleOpenEditTask}
+              onNewTask={handleOpenNewTask}
+              selectedDate={selectedDate}
+              onSelectDate={setSelectedDate}
+            />
+          </RetroWindow>
+        )}
 
+        {activeDeskTab === 'calendar' && (
+          <RetroWindow
+            title="CALENDAR DESK"
+            subtitle={activeCalendarView.toUpperCase()}
+            icon="📅"
+            statusText={`Selected: ${selectedDate} · G-Cal: ${googleEvents.length} events`}
+            headerActions={
+              <RetroButton
+                variant="secondary"
+                size="xs"
+                onClick={() => setIsGoogleSyncModalOpen(true)}
+              >
+                Google Sync
+              </RetroButton>
+            }
+          >
+            <CalendarDesk
+              tasks={tasks}
+              googleEvents={googleEvents}
+              syllabusItems={syllabusItems}
+              onOpenClassroomTopic={handleOpenClassroomTopic}
+              activeView={activeCalendarView}
+              setActiveView={setActiveCalendarView}
+              selectedDate={selectedDate}
+              onSelectDate={setSelectedDate}
+              onQuickAddTaskOnDate={handleQuickAddTaskOnDate}
+              onOpenGoogleSync={() => setIsGoogleSyncModalOpen(true)}
+              onToggleTask={(task) => {
+                handleUpdateTask(task.id, { completed: !task.completed });
+              }}
+              onEditTask={handleOpenEditTask}
+            />
+          </RetroWindow>
+        )}
+
+        {activeDeskTab === 'classroom' && (
+          <CourseDesk
+            onClose={() => setActiveDeskTab('workspace')}
+            syllabusItems={syllabusItems}
+            onSyllabusChange={handleSyllabusChange}
+            targetTopic={classroomTarget}
+          />
+        )}
+
+        {activeDeskTab === 'syllabus' && (
+          <SyllabusDesk
+            embedded
+            syllabusItems={syllabusItems}
+            onSyllabusChange={handleSyllabusChange}
+            onOpenClassroom={handleOpenClassroomTopic}
+            onClose={() => setActiveDeskTab('workspace')}
+          />
+        )}
       </main>
 
-      {/* Retro Modals */}
+      {/* Restrained Brand Footer */}
+      <footer className="max-w-[1600px] w-full mx-auto px-[var(--kairo-desk-pad)] pb-4 pt-1 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-[var(--kairo-muted)]">
+        <span>KAIRO V2.0 — Own your time.</span>
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => {
+              sound.playClick();
+              setIsHelpModalOpen(true);
+            }}
+            className="hover:text-[var(--kairo-fg)] underline cursor-pointer"
+          >
+            About KAIRO
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              sound.playClick();
+              setIsApiGuideModalOpen(true);
+            }}
+            className="hover:text-[var(--kairo-fg)] underline cursor-pointer"
+          >
+            System Info &amp; APIs
+          </button>
+        </div>
+      </footer>
+
+      {/* Modals & Overlays */}
       <TaskModal
         isOpen={isTaskModalOpen}
         onClose={() => setIsTaskModalOpen(false)}
@@ -388,23 +822,16 @@ export default function App() {
         }}
       />
 
-      {/* Academic Syllabus Desk Modal Overlay */}
-      <SyllabusDesk
-        isOpen={isSyllabusOpen}
-        onClose={() => setIsSyllabusOpen(false)}
-      />
-
-      {/* Groq AI Task Manager Terminal Overlay */}
       <ChatDesk
         isOpen={isChatOpen}
         onClose={() => setIsChatOpen(false)}
         setTasks={setTasks}
       />
 
-      {/* Power Nap Countdown Alarm Overlay */}
       <PowerNapOverlay
         isOpen={isNapOpen}
         onClose={() => setIsNapOpen(false)}
+        onStatusChange={setNapStatus}
       />
     </div>
   );

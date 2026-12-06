@@ -281,7 +281,7 @@ Vite alone can serve the interface, but it will only handle serverless routes if
 ```bash
 npm run lint
 npm run build
-npm run preview
+npm run lint
 ```
 
 `npm run preview` previews the frontend build; it is not a substitute for running production serverless functions. The commands above are present in the original repository's `package.json`; confirm them in the V2 branch.

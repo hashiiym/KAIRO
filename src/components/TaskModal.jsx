@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import RetroWindow from './RetroWindow';
 import { sound } from '../utils/audio';
+import Modal from './ui/Modal';
+import RetroButton from './ui/RetroButton';
 
 const TAG_OPTIONS = ['WORK', 'DEV', 'LIFE', 'HEALTH', 'RETRO', 'URGENT'];
 
@@ -40,8 +42,6 @@ export default function TaskModal({
     }
   }, [task, defaultDate, defaultTime, isOpen]);
 
-  if (!isOpen) return null;
-
   const handleSubmit = (e) => {
     e.preventDefault();
     if (!title.trim()) return;
@@ -60,148 +60,119 @@ export default function TaskModal({
   };
 
   return (
-    <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-3">
-      <div className="w-full max-w-lg">
-        <RetroWindow
-          title={task ? 'EDIT TASK INSPECTOR' : 'NEW TASK RECORD'}
-          subtitle="PROPERTIES"
-          onClose={onClose}
-          icon="📝"
-        >
-          <form onSubmit={handleSubmit} className="space-y-3 font-mono text-xs">
-            {/* Title */}
+    <Modal isOpen={isOpen} onClose={onClose} maxWidth="max-w-lg">
+      <RetroWindow
+        title={task ? 'EDIT TASK' : 'NEW TASK'}
+        subtitle="TASK RECORD"
+        onClose={onClose}
+        icon="📝"
+      >
+        <form onSubmit={handleSubmit} className="space-y-3.5 font-mono text-xs">
+          <div>
+            <label className="block font-semibold mb-1 text-[11px]">Task Title</label>
+            <input
+              type="text"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="e.g. Complete module 3 review"
+              className="w-full border border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] p-2 text-sm bg-[var(--kairo-elevated)] text-[var(--kairo-fg)] outline-none"
+              required
+              autoFocus
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block font-bold mb-1 font-pixel text-[11px]">
-                TASK TITLE / DESCRIPTION:
-              </label>
+              <label className="block font-semibold mb-1 text-[11px]">Date</label>
               <input
-                type="text"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="e.g. Complete quarterly financial review"
-                className="w-full border-2 border-black p-2 font-mono bg-white shadow-[1px_1px_0px_#000]"
+                type="date"
+                value={date}
+                onChange={(e) => setDate(e.target.value)}
+                className="w-full border border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] p-2 bg-[var(--kairo-elevated)] text-[var(--kairo-fg)]"
                 required
-                autoFocus
               />
             </div>
 
-            {/* Date & Time */}
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block font-bold mb-1 font-pixel text-[10px]">
-                  DATE (YYYY-MM-DD):
-                </label>
-                <input
-                  type="date"
-                  value={date}
-                  onChange={(e) => setDate(e.target.value)}
-                  className="w-full border-2 border-black p-1.5 bg-white shadow-[1px_1px_0px_#000]"
-                  required
-                />
-              </div>
-
-              <div>
-                <label className="block font-bold mb-1 font-pixel text-[10px]">
-                  TIME (24-HOUR):
-                </label>
-                <input
-                  type="time"
-                  value={time}
-                  onChange={(e) => setTime(e.target.value)}
-                  className="w-full border-2 border-black p-1.5 bg-white shadow-[1px_1px_0px_#000]"
-                />
-              </div>
-            </div>
-
-            {/* Priority & Category */}
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block font-bold mb-1 font-pixel text-[10px]">
-                  PRIORITY LEVEL:
-                </label>
-                <select
-                  value={priority}
-                  onChange={(e) => setPriority(e.target.value)}
-                  className="w-full border-2 border-black p-1.5 bg-white shadow-[1px_1px_0px_#000]"
-                >
-                  <option value="LOW">[!] LOW</option>
-                  <option value="MEDIUM">[!!] MEDIUM</option>
-                  <option value="HIGH">[!!!] HIGH (CRITICAL)</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block font-bold mb-1 font-pixel text-[10px]">
-                  TAG / CATEGORY (CUSTOM OR PRESET):
-                </label>
-                <input
-                  type="text"
-                  list="task-modal-tags"
-                  value={tag}
-                  onChange={(e) => setTag(e.target.value.toUpperCase().replace(/^#/, ''))}
-                  placeholder="e.g. WORK, DEV, STUDY"
-                  className="w-full border-2 border-black p-1.5 bg-white font-mono uppercase shadow-[1px_1px_0px_#000]"
-                />
-                <datalist id="task-modal-tags">
-                  {TAG_OPTIONS.map((t) => (
-                    <option key={t} value={t} />
-                  ))}
-                </datalist>
-              </div>
-            </div>
-
-            {/* Reminder Alert Offset */}
             <div>
-              <label className="block font-bold mb-1 font-pixel text-[10px]">
-                NOTIFICATION REMINDER ALERT:
-              </label>
+              <label className="block font-semibold mb-1 text-[11px]">Time</label>
+              <input
+                type="time"
+                value={time}
+                onChange={(e) => setTime(e.target.value)}
+                className="w-full border border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] p-2 bg-[var(--kairo-elevated)] text-[var(--kairo-fg)]"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block font-semibold mb-1 text-[11px]">Priority</label>
               <select
-                value={reminder}
-                onChange={(e) => setReminder(e.target.value)}
-                className="w-full border-2 border-black p-1.5 bg-white shadow-[1px_1px_0px_#000]"
+                value={priority}
+                onChange={(e) => setPriority(e.target.value)}
+                className="w-full border border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] p-2 bg-[var(--kairo-elevated)] text-[var(--kairo-fg)]"
               >
-                <option value="none">No Alert</option>
-                <option value="at_time">At exact task time</option>
-                <option value="5m">5 minutes before</option>
-                <option value="15m">15 minutes before</option>
-                <option value="30m">30 minutes before</option>
-                <option value="1h">1 hour before</option>
+                <option value="LOW">LOW</option>
+                <option value="MEDIUM">MEDIUM</option>
+                <option value="HIGH">HIGH (CRITICAL)</option>
               </select>
             </div>
 
-            {/* Notes */}
             <div>
-              <label className="block font-bold mb-1 font-pixel text-[10px]">
-                NOTES / SUBTASKS:
-              </label>
-              <textarea
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                rows={3}
-                placeholder="Additional details, checklist, links..."
-                className="w-full border-2 border-black p-2 font-mono bg-white shadow-[1px_1px_0px_#000]"
+              <label className="block font-semibold mb-1 text-[11px]">Tag / Category</label>
+              <input
+                type="text"
+                list="task-modal-tags"
+                value={tag}
+                onChange={(e) => setTag(e.target.value.toUpperCase().replace(/^#/, ''))}
+                placeholder="WORK, STUDY…"
+                className="w-full border border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] p-2 bg-[var(--kairo-elevated)] text-[var(--kairo-fg)] uppercase"
               />
+              <datalist id="task-modal-tags">
+                {TAG_OPTIONS.map((t) => (
+                  <option key={t} value={t} />
+                ))}
+              </datalist>
             </div>
+          </div>
 
-            {/* Actions */}
-            <div className="flex items-center justify-end gap-2 pt-2 border-t-2 border-black">
-              <button
-                type="button"
-                onClick={onClose}
-                className="retro-btn px-3 py-1.5 text-xs"
-              >
-                CANCEL
-              </button>
-              <button
-                type="submit"
-                className="retro-btn-black px-4 py-1.5 text-xs"
-              >
-                {task ? 'SAVE CHANGES' : 'CREATE TASK'}
-              </button>
-            </div>
-          </form>
-        </RetroWindow>
-      </div>
-    </div>
+          <div>
+            <label className="block font-semibold mb-1 text-[11px]">Reminder Alert</label>
+            <select
+              value={reminder}
+              onChange={(e) => setReminder(e.target.value)}
+              className="w-full border border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] p-2 bg-[var(--kairo-elevated)] text-[var(--kairo-fg)]"
+            >
+              <option value="none">No Alert</option>
+              <option value="at_time">At exact task time</option>
+              <option value="5m">5 minutes before</option>
+              <option value="15m">15 minutes before</option>
+              <option value="30m">30 minutes before</option>
+              <option value="1h">1 hour before</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block font-semibold mb-1 text-[11px]">Notes</label>
+            <textarea
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              rows={3}
+              placeholder="Additional details or checklist…"
+              className="w-full border border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] p-2 bg-[var(--kairo-elevated)] text-[var(--kairo-fg)]"
+            />
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--kairo-border-subtle)]">
+            <RetroButton type="button" variant="secondary" size="sm" onClick={onClose}>
+              Cancel
+            </RetroButton>
+            <RetroButton type="submit" variant="accent" size="sm">
+              {task ? 'Save Changes' : 'Create Task'}
+            </RetroButton>
+          </div>
+        </form>
+      </RetroWindow>
+    </Modal>
   );
 }

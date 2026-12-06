@@ -71,7 +71,7 @@ export const INITIAL_TASKS = [
     time: '14:00',
     priority: 'MEDIUM',
     tag: '#INTEGRATION',
-    notes: 'Fetch external Google Calendar events alongside RetroCal tasks.',
+    notes: 'Fetch external Google Calendar events alongside KAIRO tasks.',
     reminder: '15m',
     createdAt: Date.now() - 900000,
   },

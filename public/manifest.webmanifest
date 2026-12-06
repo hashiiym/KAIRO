@@ -1,0 +1,27 @@
+{
+  "name": "KAIRO — Own your time.",
+  "short_name": "KAIRO",
+  "description": "Retro minimalist personal productivity and learning workstation.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#E8D8C9",
+  "theme_color": "#4B607F",
+  "icons": [
+    {
+      "src": "/KAIRO-brand-pack/kairo-icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/KAIRO-brand-pack/kairo-icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "/KAIRO-brand-pack/kairo-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

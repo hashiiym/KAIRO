@@ -21,9 +21,9 @@ class NotificationManager {
       this.permission = result;
       if (result === 'granted') {
         this.sendNotification({
-          title: 'RETROCAL SYSTEM ALERT',
+          title: 'KAIRO SYSTEM ALERT',
           body: 'Browser push notifications active. You will be alerted for scheduled tasks.',
-          icon: '/favicon.svg'
+          icon: '/KAIRO-brand-pack/kairo-icon-192.png'
         });
       }
       return result;
@@ -112,8 +112,9 @@ class NotificationManager {
 
           // System browser notification
           this.sendNotification({
-            title: `[RETROCAL] ${task.title}`,
+            title: `[KAIRO] ${task.title}`,
             body: alertMessage,
+            icon: '/KAIRO-brand-pack/kairo-icon-192.png',
           });
         }
       });

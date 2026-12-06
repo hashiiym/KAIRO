@@ -1,58 +1,166 @@
 @import "tailwindcss";
 
 @layer base {
-  :root {
-    --bg-desk: #c8c8c8;
-    --window-bg: #ffffff;
-    --text-primary: #000000;
-    --border-color: #000000;
+  /* ── Theme 1: American Retro (Default) ─────────────────────────────────── */
+  :root,
+  [data-theme="american-retro"] {
+    --kairo-bg: #E8D8C9;
+    --kairo-surface: #F7F0E8;
+    --kairo-elevated: #FFF9F2;
+    --kairo-primary: #4B607F;
+    --kairo-accent: #F3701E;
+    --kairo-fg: #1B1B1B;
+    --kairo-muted: #6B6259;
+    --kairo-border-subtle: #C7B8AA;
+    --kairo-border-strong: #1B1B1B;
+    --kairo-primary-fg: #FFFFFF;
+    --kairo-accent-fg: #1B1B1B;
+    --kairo-term-bg: #1B1B1B;
+    --kairo-term-surface: #282828;
+    --kairo-term-fg: #F7F0E8;
+    --kairo-shadow: 3px 3px 0px #1B1B1B;
+    --kairo-shadow-sm: 2px 2px 0px #1B1B1B;
+    --kairo-radius: 3px;
+    --kairo-stripe-color: rgba(27, 27, 27, 0.16);
+    --kairo-today-bg: rgba(243, 112, 30, 0.14);
+    --kairo-class-bg: rgba(75, 96, 127, 0.12);
+    --kairo-gcal-bg: rgba(75, 96, 127, 0.08);
+    --kairo-danger: #B42318;
+
+    /* Spacing / Density defaults (Comfortable) */
+    --kairo-desk-pad: 24px;
+    --kairo-panel-gap: 20px;
+    --kairo-win-pad: 20px;
+    --kairo-card-pad: 16px;
+    --kairo-card-gap: 12px;
+    --kairo-btn-h: 36px;
   }
 
-  .inverted {
-    --bg-desk: #121212;
-    --window-bg: #000000;
-    --text-primary: #ffffff;
-    --border-color: #ffffff;
-    filter: invert(1) hue-rotate(180deg);
+  /* ── Theme 2: Classic Monochrome ───────────────────────────────────────── */
+  [data-theme="classic-mono"] {
+    --kairo-bg: #C8C8C8;
+    --kairo-surface: #FFFFFF;
+    --kairo-elevated: #FFFFFF;
+    --kairo-primary: #000000;
+    --kairo-accent: #000000;
+    --kairo-fg: #000000;
+    --kairo-muted: #555555;
+    --kairo-border-subtle: #000000;
+    --kairo-border-strong: #000000;
+    --kairo-primary-fg: #FFFFFF;
+    --kairo-accent-fg: #FFFFFF;
+    --kairo-term-bg: #0A0A0A;
+    --kairo-term-surface: #171717;
+    --kairo-term-fg: #F5F5F5;
+    --kairo-shadow: 3px 3px 0px #000000;
+    --kairo-shadow-sm: 2px 2px 0px #000000;
+    --kairo-radius: 0px;
+    --kairo-stripe-color: #000000;
+    --kairo-today-bg: #E5E5E5;
+    --kairo-class-bg: #F5F5F5;
+    --kairo-gcal-bg: #EFEFEF;
+    --kairo-danger: #000000;
+  }
+
+  /* ── Theme 3: Midnight Retro ───────────────────────────────────────────── */
+  [data-theme="midnight-retro"] {
+    --kairo-bg: #141619;
+    --kairo-surface: #1E2228;
+    --kairo-elevated: #262B33;
+    --kairo-primary: #5D789E;
+    --kairo-accent: #F3701E;
+    --kairo-fg: #F3ECE4;
+    --kairo-muted: #A39A90;
+    --kairo-border-subtle: #3B424D;
+    --kairo-border-strong: #0A0B0D;
+    --kairo-primary-fg: #FFFFFF;
+    --kairo-accent-fg: #1B1B1B;
+    --kairo-term-bg: #101214;
+    --kairo-term-surface: #1B1E24;
+    --kairo-term-fg: #F7F0E8;
+    --kairo-shadow: 3px 3px 0px #08090B;
+    --kairo-shadow-sm: 2px 2px 0px #08090B;
+    --kairo-radius: 3px;
+    --kairo-stripe-color: rgba(243, 236, 228, 0.16);
+    --kairo-today-bg: rgba(243, 112, 30, 0.18);
+    --kairo-class-bg: rgba(93, 120, 158, 0.22);
+    --kairo-gcal-bg: rgba(93, 120, 158, 0.14);
+    --kairo-danger: #F97066;
+  }
+
+  /* ── Density Modes ─────────────────────────────────────────────────────── */
+  [data-density="compact"] {
+    --kairo-desk-pad: 14px;
+    --kairo-panel-gap: 12px;
+    --kairo-win-pad: 12px;
+    --kairo-card-pad: 10px;
+    --kairo-card-gap: 8px;
+    --kairo-btn-h: 32px;
+  }
+
+  @media (max-width: 640px) {
+    :root,
+    [data-theme="american-retro"],
+    [data-theme="classic-mono"],
+    [data-theme="midnight-retro"] {
+      --kairo-desk-pad: 12px;
+      --kairo-panel-gap: 12px;
+      --kairo-win-pad: 12px;
+      --kairo-card-pad: 12px;
+    }
   }
 
   body {
     margin: 0;
     padding: 0;
-    font-family: 'Space Mono', monospace;
-    background-color: var(--bg-desk);
-    color: var(--text-primary);
+    font-family: 'IBM Plex Mono', 'Space Mono', monospace;
+    background-color: var(--kairo-bg);
+    color: var(--kairo-fg);
     overflow-x: hidden;
+    transition: background-color 150ms ease, color 150ms ease;
   }
 
-  /* Authentic Mac OS Desktop Pattern */
+  /* Subtle warm desktop grain for American Retro & Midnight Retro */
   .retro-desktop-bg {
-    background-color: #bbbbbb;
-    background-image: 
+    background-color: var(--kairo-bg);
+    background-image:
+      radial-gradient(rgba(27, 27, 27, 0.06) 1px, transparent 0),
+      radial-gradient(rgba(27, 27, 27, 0.04) 1px, transparent 0);
+    background-size: 16px 16px;
+    background-position: 0 0, 8px 8px;
+  }
+
+  /* Classic Monochrome keeps the classic dithered Mac OS pattern */
+  [data-theme="classic-mono"] .retro-desktop-bg {
+    background-color: #BBBBBB;
+    background-image:
       radial-gradient(#555555 15%, transparent 16%),
       radial-gradient(#555555 15%, transparent 16%);
     background-size: 4px 4px;
     background-position: 0 0, 2px 2px;
   }
 
-  /* Scanline CRT overlay optional */
-  .crt-effect {
-    position: relative;
-  }
-  .crt-effect::after {
-    content: " ";
-    display: block;
-    position: absolute;
-    top: 0; left: 0; bottom: 0; right: 0;
-    background: linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.15) 50%);
-    background-size: 100% 3px;
-    z-index: 9999;
-    pointer-events: none;
-    opacity: 0.35;
+  [data-theme="midnight-retro"] .retro-desktop-bg {
+    background-image:
+      radial-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 0),
+      radial-gradient(rgba(255, 255, 255, 0.025) 1px, transparent 0);
+    background-size: 18px 18px;
+    background-position: 0 0, 9px 9px;
   }
 
-  /* Classic Mac Title Bar Horizontal Stripes */
+  /* Refined OS title bar stripes (low density for modern clarity, denser in classic-mono) */
   .retro-titlebar-stripes {
+    background: repeating-linear-gradient(
+      to bottom,
+      var(--kairo-stripe-color) 0px,
+      var(--kairo-stripe-color) 1px,
+      transparent 1px,
+      transparent 5px
+    );
+    background-color: var(--kairo-surface);
+  }
+
+  [data-theme="classic-mono"] .retro-titlebar-stripes {
     background: repeating-linear-gradient(
       to bottom,
       #000000 0px,
@@ -62,62 +170,83 @@
     );
   }
 
-  /* Hard pixel shadows */
+  /* Window & Card Containers */
   .retro-box {
-    border: 2px solid #000000;
-    box-shadow: 4px 4px 0px #000000;
-    background-color: #ffffff;
+    border: 2px solid var(--kairo-border-strong);
+    box-shadow: var(--kairo-shadow);
+    background-color: var(--kairo-surface);
+    border-radius: var(--kairo-radius);
   }
 
   .retro-box-sm {
-    border: 2px solid #000000;
-    box-shadow: 2px 2px 0px #000000;
-    background-color: #ffffff;
-  }
-
-  .retro-box-active {
-    box-shadow: 1px 1px 0px #000000;
-    transform: translate(2px, 2px);
+    border: 1px solid var(--kairo-border-subtle);
+    box-shadow: var(--kairo-shadow-sm);
+    background-color: var(--kairo-elevated);
+    border-radius: var(--kairo-radius);
   }
 
   .retro-inset {
-    border: 2px solid #000000;
-    box-shadow: inset 2px 2px 0px rgba(0, 0, 0, 0.4);
-    background-color: #f7f7f7;
+    border: 1px solid var(--kairo-border-subtle);
+    background-color: var(--kairo-elevated);
+    border-radius: var(--kairo-radius);
   }
 
-  /* Custom Retro Scrollbar */
+  /* Focus ring accessibility */
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  [role="button"]:focus-visible {
+    outline: 2px solid var(--kairo-accent);
+    outline-offset: 2px;
+  }
+
+  /* Scrollbar styling */
   ::-webkit-scrollbar {
-    width: 14px;
-    height: 14px;
+    width: 10px;
+    height: 10px;
   }
-
   ::-webkit-scrollbar-track {
-    background: #e0e0e0;
-    border-left: 2px solid #000000;
-    background-image: repeating-linear-gradient(
-      45deg,
-      #ffffff,
-      #ffffff 2px,
-      #cccccc 2px,
-      #cccccc 4px
-    );
+    background: var(--kairo-bg);
+    border-left: 1px solid var(--kairo-border-subtle);
   }
-
   ::-webkit-scrollbar-thumb {
-    background: #ffffff;
-    border: 2px solid #000000;
-    box-shadow: inset 1px 1px 0px #fff, inset -1px -1px 0px #888;
+    background: var(--kairo-surface);
+    border: 1px solid var(--kairo-border-strong);
+    border-radius: var(--kairo-radius);
   }
-
   ::-webkit-scrollbar-thumb:hover {
-    background: #000000;
+    background: var(--kairo-primary);
   }
 
-  /* Pixel text selection */
   ::selection {
-    background: #000000;
-    color: #ffffff;
+    background: var(--kairo-primary);
+    color: var(--kairo-primary-fg);
+  }
+
+  /* Subtle CRT scanline only on terminal */
+  .crt-effect {
+    position: relative;
+  }
+  .crt-effect::after {
+    content: " ";
+    display: block;
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.14) 50%);
+    background-size: 100% 3px;
+    z-index: 5;
+    pointer-events: none;
+    opacity: 0.25;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
   }
 }
 
@@ -126,24 +255,28 @@
   font-family: 'Press Start 2P', monospace;
 }
 .font-pixel {
-  font-family: 'Silkscreen', monospace;
+  font-family: 'Silkscreen', 'IBM Plex Mono', monospace;
 }
 .font-term {
   font-family: 'VT323', monospace;
 }
 .font-mono {
-  font-family: 'Space Mono', monospace;
+  font-family: 'IBM Plex Mono', 'Space Mono', monospace;
+}
+.font-sans {
+  font-family: 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
 }
 
-/* Button styles */
+/* Unified Button Classes using KAIRO tokens */
 .retro-btn {
-  border: 2px solid #000000;
-  background-color: #ffffff;
-  color: #000000;
-  font-family: 'Silkscreen', monospace;
-  font-weight: 700;
-  box-shadow: 2px 2px 0px #000000;
-  transition: all 0.05s ease;
+  border: 1.5px solid var(--kairo-border-strong);
+  background-color: var(--kairo-elevated);
+  color: var(--kairo-fg);
+  font-family: 'IBM Plex Mono', monospace;
+  font-weight: 600;
+  border-radius: var(--kairo-radius);
+  box-shadow: 2px 2px 0px var(--kairo-border-strong);
+  transition: background-color 140ms ease, color 140ms ease, transform 120ms ease;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -152,43 +285,106 @@
   user-select: none;
 }
 
-.retro-btn:hover {
-  background-color: #000000;
-  color: #ffffff;
+.retro-btn:hover:not(:disabled) {
+  background-color: var(--kairo-primary);
+  color: var(--kairo-primary-fg);
 }
 
-.retro-btn:active {
-  box-shadow: 0px 0px 0px #000000;
-  transform: translate(2px, 2px);
+.retro-btn:active:not(:disabled) {
+  box-shadow: 0px 0px 0px var(--kairo-border-strong);
+  transform: translate(1px, 1px);
 }
 
-.retro-btn-black {
-  border: 2px solid #000000;
-  background-color: #000000;
-  color: #ffffff;
-  font-family: 'Silkscreen', monospace;
+.retro-btn-black,
+.retro-btn-primary {
+  border: 1.5px solid var(--kairo-border-strong);
+  background-color: var(--kairo-primary);
+  color: var(--kairo-primary-fg);
+  font-family: 'IBM Plex Mono', monospace;
   font-weight: 700;
-  box-shadow: 2px 2px 0px #000000;
+  border-radius: var(--kairo-radius);
+  box-shadow: 2px 2px 0px var(--kairo-border-strong);
+  transition: background-color 140ms ease, color 140ms ease, transform 120ms ease;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   cursor: pointer;
   user-select: none;
 }
 
-.retro-btn-black:hover {
-  background-color: #ffffff;
-  color: #000000;
+.retro-btn-black:hover:not(:disabled),
+.retro-btn-primary:hover:not(:disabled) {
+  background-color: var(--kairo-fg);
+  color: var(--kairo-elevated);
 }
 
-.retro-btn-black:active {
-  box-shadow: 0px 0px 0px #000000;
-  transform: translate(2px, 2px);
+.retro-btn-black:active:not(:disabled),
+.retro-btn-primary:active:not(:disabled) {
+  box-shadow: 0px 0px 0px var(--kairo-border-strong);
+  transform: translate(1px, 1px);
+}
+
+.retro-btn-accent {
+  border: 1.5px solid var(--kairo-border-strong);
+  background-color: var(--kairo-accent);
+  color: var(--kairo-accent-fg);
+  font-family: 'IBM Plex Mono', monospace;
+  font-weight: 700;
+  border-radius: var(--kairo-radius);
+  box-shadow: 2px 2px 0px var(--kairo-border-strong);
+  transition: filter 140ms ease, transform 120ms ease;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.retro-btn-accent:hover:not(:disabled) {
+  filter: brightness(0.94);
+}
+
+.retro-btn-accent:active:not(:disabled) {
+  box-shadow: 0px 0px 0px var(--kairo-border-strong);
+  transform: translate(1px, 1px);
 }
 
 /* Retro Badge */
 .retro-badge {
-  border: 1px solid #000000;
+  border: 1px solid var(--kairo-border-subtle);
   padding: 1px 6px;
-  font-size: 10px;
-  font-family: 'Press Start 2P', monospace;
-  line-height: 1.4;
-  display: inline-block;
+  font-size: 11px;
+  font-family: 'IBM Plex Mono', monospace;
+  font-weight: 600;
+  border-radius: var(--kairo-radius);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Classroom Responsive 16:9 Shell & Stage (aligns title, player, and controls to exact video width) */
+.kairo-player-shell {
+  width: 100%;
+  margin-inline: auto;
+}
+
+.kairo-player-stage {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  position: relative;
+}
+
+@media (min-width: 1024px) {
+  .kairo-player-shell {
+    /* Maximize comfortable desktop viewport fit while maintaining 16:9 and keeping controls visible */
+    --kairo-player-max-h: clamp(280px, calc(100dvh - 438px), 520px);
+    width: min(100%, 960px, calc(var(--kairo-player-max-h) * 16 / 9));
+  }
+
+  .kairo-player-shell--theatre {
+    --kairo-player-max-h: clamp(300px, calc(100dvh - 438px), 590px);
+    width: min(100%, 1080px, calc(var(--kairo-player-max-h) * 16 / 9));
+  }
 }

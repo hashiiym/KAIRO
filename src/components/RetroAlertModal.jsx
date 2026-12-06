@@ -1,85 +1,70 @@
 import React from 'react';
 import RetroWindow from './RetroWindow';
 import { sound } from '../utils/audio';
-import { Bell, Check, Clock } from 'lucide-react';
+import { Check, Clock } from 'lucide-react';
+import Modal from './ui/Modal';
+import RetroButton from './ui/RetroButton';
 
-export default function RetroAlertModal({ alert, onClose, onCompleteTask }) {
-  if (!alert) return null;
+export default function RetroAlertModal({ alert: alertObj, onClose, onCompleteTask }) {
+  if (!alertObj) return null;
 
   const handleComplete = () => {
     sound.playComplete();
-    if (alert.task && onCompleteTask) {
-      onCompleteTask(alert.task.id);
+    if (alertObj.task && onCompleteTask) {
+      onCompleteTask(alertObj.task.id);
     }
     onClose();
   };
 
   const handleSnooze = () => {
     sound.playClick();
-    alert('Task reminder snoozed for 5 minutes.');
     onClose();
   };
 
   return (
-    <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-3 animate-pulse-once">
-      <div className="w-full max-w-md">
-        <RetroWindow
-          title="SYSTEM ALERT: REMINDER"
-          subtitle="URGENT"
-          onClose={onClose}
-          icon="🔔"
-        >
-          <div className="space-y-4 font-mono text-xs">
-            {/* Alert box */}
-            <div className="border-2 border-black p-4 bg-white space-y-3 shadow-[3px_3px_0px_#000]">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 border-2 border-black bg-black text-white flex items-center justify-center font-pixel text-lg font-bold flex-shrink-0 animate-bounce">
-                  !
-                </div>
-                <div>
-                  <h4 className="font-pixel text-xs font-bold uppercase">
-                    {alert.title || 'TASK REMINDER'}
-                  </h4>
-                  <p className="text-[10px] text-neutral-500 font-mono mt-0.5">
-                    ALARM FIRED AT: {alert.timestamp}
-                  </p>
-                </div>
+    <Modal isOpen={Boolean(alertObj)} onClose={onClose} maxWidth="max-w-md" zIndex="z-50">
+      <RetroWindow title="KAIRO REMINDER" subtitle="DUE NOW" onClose={onClose} icon="🔔">
+        <div className="space-y-4 font-mono text-xs">
+          <div className="border border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] p-4 bg-[var(--kairo-elevated)] space-y-3">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 border border-[var(--kairo-border-strong)] bg-[var(--kairo-accent)] text-[var(--kairo-accent-fg)] rounded-[var(--kairo-radius)] flex items-center justify-center font-pixel text-lg font-bold shrink-0">
+                !
               </div>
-
-              <div className="p-3 border border-black bg-neutral-100 font-mono text-sm font-bold">
-                {alert.message}
+              <div>
+                <h4 className="font-pixel text-xs font-bold uppercase">
+                  {alertObj.title || 'TASK REMINDER'}
+                </h4>
+                <p className="text-[11px] text-[var(--kairo-muted)] mt-0.5">
+                  Triggered at {alertObj.timestamp}
+                </p>
               </div>
-
-              {alert.task && (
-                <div className="text-[11px] text-neutral-700 flex items-center gap-2">
-                  <span>TAG: #{alert.task.tag}</span>
-                  <span>|</span>
-                  <span>PRIORITY: {alert.task.priority}</span>
-                </div>
-              )}
             </div>
 
-            {/* Action Buttons */}
-            <div className="flex items-center justify-end gap-2 pt-1">
-              <button
-                onClick={handleSnooze}
-                className="retro-btn px-3 py-1.5 text-xs font-pixel flex items-center gap-1"
-              >
-                <Clock className="w-3 h-3" />
-                <span>SNOOZE 5M</span>
-              </button>
-
-              <button
-                onClick={handleComplete}
-                className="retro-btn-black px-4 py-1.5 text-xs font-pixel flex items-center gap-1"
-              >
-                <Check className="w-3.5 h-3.5" />
-                <span>MARK COMPLETE</span>
-              </button>
+            <div className="p-3 border border-[var(--kairo-border-subtle)] bg-[var(--kairo-surface)] rounded-[var(--kairo-radius)] text-sm font-semibold">
+              {alertObj.message}
             </div>
+
+            {alertObj.task && (
+              <div className="text-[11px] text-[var(--kairo-muted)] flex items-center gap-2">
+                <span>#{alertObj.task.tag}</span>
+                <span>·</span>
+                <span>Priority: {alertObj.task.priority}</span>
+              </div>
+            )}
           </div>
-        </RetroWindow>
-      </div>
-    </div>
+
+          <div className="flex items-center justify-end gap-2">
+            <RetroButton variant="secondary" size="sm" onClick={handleSnooze}>
+              <Clock className="w-3.5 h-3.5" />
+              <span>Dismiss</span>
+            </RetroButton>
+            <RetroButton variant="accent" size="sm" onClick={handleComplete}>
+              <Check className="w-3.5 h-3.5" />
+              <span>Mark Complete</span>
+            </RetroButton>
+          </div>
+        </div>
+      </RetroWindow>
+    </Modal>
   );
 }

@@ -1,8 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Play, Pause, RotateCcw, Volume2, VolumeX, CloudRain, Radio, X, Move } from 'lucide-react';
+import { Play, Pause, RotateCcw, Volume2, Radio, Move } from 'lucide-react';
 import { sound } from './utils/audio';
 
-// Mode configurations (in seconds)
 const MODES = {
   focus: { label: 'FOCUS', time: 25 * 60 },
   shortBreak: { label: 'SHORT BREAK', time: 5 * 60 },
@@ -15,49 +14,40 @@ export default function RetroPomodoro({ isOpen, onClose, onTimerTick }) {
   const [isRunning, setIsRunning] = useState(false);
   const [cycle, setCycle] = useState(1);
 
-  // Dragging position state
   const [position, setPosition] = useState(() => {
     if (typeof window !== 'undefined') {
       return {
-        x: Math.max(20, window.innerWidth - 350),
-        y: 60,
+        x: Math.max(16, Math.min(window.innerWidth - 336, window.innerWidth - 360)),
+        y: 64,
       };
     }
-    return { x: 200, y: 60 };
+    return { x: 200, y: 64 };
   });
 
   const isDraggingRef = useRef(false);
   const dragOffsetRef = useRef({ x: 0, y: 0 });
 
-  // Ambient sound generator state ('none', 'white', 'rain')
   const [ambientSound, setAmbientSound] = useState('none');
   const [ambientVolume, setAmbientVolume] = useState(0.3);
 
-  // Web Audio API refs
   const audioCtxRef = useRef(null);
   const noiseSourceRef = useRef(null);
   const gainNodeRef = useRef(null);
   const filterNodeRef = useRef(null);
 
-  // Flip animation detection
   const [prevSecs, setPrevSecs] = useState('');
   const [prevMins, setPrevMins] = useState('');
   const [flipSec, setFlipSec] = useState(false);
   const [flipMin, setFlipMin] = useState(false);
 
-  // Format strings
   const minutes = String(Math.floor(timeLeft / 60)).padStart(2, '0');
   const seconds = String(timeLeft % 60).padStart(2, '0');
   const timeDisplay = `${minutes}:${seconds}`;
 
-  // Notify parent of timer tick for navbar button display
   useEffect(() => {
-    if (onTimerTick) {
-      onTimerTick(timeDisplay, isRunning);
-    }
+    onTimerTick?.(timeDisplay, isRunning);
   }, [timeDisplay, isRunning, onTimerTick]);
 
-  // Countdown timer interval
   useEffect(() => {
     let timer = null;
     if (isRunning && timeLeft > 0) {
@@ -74,11 +64,10 @@ export default function RetroPomodoro({ isOpen, onClose, onTimerTick }) {
     return () => clearInterval(timer);
   }, [isRunning, timeLeft, mode]);
 
-  // Flip trigger on tick
   useEffect(() => {
     if (seconds !== prevSecs) {
       setFlipSec(true);
-      const t = setTimeout(() => setFlipSec(false), 300);
+      const t = setTimeout(() => setFlipSec(false), 250);
       setPrevSecs(seconds);
       return () => clearTimeout(t);
     }
@@ -87,21 +76,27 @@ export default function RetroPomodoro({ isOpen, onClose, onTimerTick }) {
   useEffect(() => {
     if (minutes !== prevMins) {
       setFlipMin(true);
-      const t = setTimeout(() => setFlipMin(false), 300);
+      const t = setTimeout(() => setFlipMin(false), 250);
       setPrevMins(minutes);
       return () => clearTimeout(t);
     }
   }, [minutes, prevMins]);
 
-  // Timer complete handler
   const handleTimerComplete = () => {
     setIsRunning(false);
     sound.playAlarm();
 
-    if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+    if (
+      typeof window !== 'undefined' &&
+      'Notification' in window &&
+      Notification.permission === 'granted'
+    ) {
       try {
-        new Notification(`[RETROCAL POMODORO] ${MODES[mode].label} COMPLETED!`, {
-          body: mode === 'focus' ? 'Great focus session! Time to take a break.' : 'Break ended! Ready to focus again?',
+        new Notification(`[KAIRO FOCUS] ${MODES[mode].label} COMPLETED`, {
+          body:
+            mode === 'focus'
+              ? 'Great focus session! Time for a short break.'
+              : 'Break ended! Ready to focus again?',
         });
       } catch {}
     }
@@ -121,7 +116,6 @@ export default function RetroPomodoro({ isOpen, onClose, onTimerTick }) {
     }
   };
 
-  // Switch mode
   const handleModeChange = (newMode) => {
     sound.playClick();
     setMode(newMode);
@@ -129,7 +123,6 @@ export default function RetroPomodoro({ isOpen, onClose, onTimerTick }) {
     setTimeLeft(MODES[newMode].time);
   };
 
-  // Toggle Start / Pause
   const handleTogglePlay = () => {
     sound.playClick();
     if (!isRunning && timeLeft === 0) {
@@ -138,14 +131,12 @@ export default function RetroPomodoro({ isOpen, onClose, onTimerTick }) {
     setIsRunning(!isRunning);
   };
 
-  // Reset Timer
   const handleReset = () => {
     sound.playClick();
     setIsRunning(false);
     setTimeLeft(MODES[mode].time);
   };
 
-  // Drag Handlers
   const handleMouseDown = (e) => {
     if (e.target.closest('button')) return;
     isDraggingRef.current = true;
@@ -156,8 +147,8 @@ export default function RetroPomodoro({ isOpen, onClose, onTimerTick }) {
 
     const handleMouseMove = (moveEvent) => {
       if (!isDraggingRef.current) return;
-      const newX = Math.max(5, Math.min(window.innerWidth - 60, moveEvent.clientX - dragOffsetRef.current.x));
-      const newY = Math.max(10, Math.min(window.innerHeight - 50, moveEvent.clientY - dragOffsetRef.current.y));
+      const newX = Math.max(8, Math.min(window.innerWidth - 328, moveEvent.clientX - dragOffsetRef.current.x));
+      const newY = Math.max(12, Math.min(window.innerHeight - 120, moveEvent.clientY - dragOffsetRef.current.y));
       setPosition({ x: newX, y: newY });
     };
 
@@ -184,8 +175,8 @@ export default function RetroPomodoro({ isOpen, onClose, onTimerTick }) {
       if (!isDraggingRef.current) return;
       if (moveEvent.cancelable) moveEvent.preventDefault();
       const t = moveEvent.touches[0];
-      const newX = Math.max(5, Math.min(window.innerWidth - 60, t.clientX - dragOffsetRef.current.x));
-      const newY = Math.max(10, Math.min(window.innerHeight - 50, t.clientY - dragOffsetRef.current.y));
+      const newX = Math.max(8, Math.min(window.innerWidth - 328, t.clientX - dragOffsetRef.current.x));
+      const newY = Math.max(12, Math.min(window.innerHeight - 120, t.clientY - dragOffsetRef.current.y));
       setPosition({ x: newX, y: newY });
     };
 
@@ -199,14 +190,11 @@ export default function RetroPomodoro({ isOpen, onClose, onTimerTick }) {
     window.addEventListener('touchend', handleTouchEnd);
   };
 
-  // Web Audio API Ambient Noise Generator
   useEffect(() => {
     const initAudio = () => {
       if (!audioCtxRef.current) {
         const AudioCtx = window.AudioContext || window.webkitAudioContext;
-        if (AudioCtx) {
-          audioCtxRef.current = new AudioCtx();
-        }
+        if (AudioCtx) audioCtxRef.current = new AudioCtx();
       }
       if (audioCtxRef.current && audioCtxRef.current.state === 'suspended') {
         audioCtxRef.current.resume();
@@ -240,20 +228,18 @@ export default function RetroPomodoro({ isOpen, onClose, onTimerTick }) {
       const output = buffer.getChannelData(0);
 
       if (ambientSound === 'white') {
-        for (let i = 0; i < bufferSize; i++) {
-          output[i] = Math.random() * 2 - 1;
-        }
+        for (let i = 0; i < bufferSize; i++) output[i] = Math.random() * 2 - 1;
       } else if (ambientSound === 'rain') {
         let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
         for (let i = 0; i < bufferSize; i++) {
           const white = Math.random() * 2 - 1;
           b0 = 0.99886 * b0 + white * 0.0555179;
           b1 = 0.99332 * b1 + white * 0.0750759;
-          b2 = 0.96900 * b2 + white * 0.1538520;
-          b3 = 0.86650 * b3 + white * 0.3104856;
-          b4 = 0.55000 * b4 + white * 0.5329522;
-          b5 = -0.7616 * b5 - white * 0.0168980;
-          let pink = b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362;
+          b2 = 0.969 * b2 + white * 0.153852;
+          b3 = 0.8665 * b3 + white * 0.3104856;
+          b4 = 0.55 * b4 + white * 0.5329522;
+          b5 = -0.7616 * b5 - white * 0.016898;
+          const pink = b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362;
           b6 = white * 0.115926;
           output[i] = pink * 0.11;
         }
@@ -264,13 +250,8 @@ export default function RetroPomodoro({ isOpen, onClose, onTimerTick }) {
       whiteNoiseSource.loop = true;
 
       const filter = ctx.createBiquadFilter();
-      if (ambientSound === 'rain') {
-        filter.type = 'lowpass';
-        filter.frequency.setValueAtTime(950, ctx.currentTime);
-      } else {
-        filter.type = 'lowpass';
-        filter.frequency.setValueAtTime(8000, ctx.currentTime);
-      }
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(ambientSound === 'rain' ? 950 : 8000, ctx.currentTime);
 
       const gain = ctx.createGain();
       gain.gain.setValueAtTime(ambientVolume, ctx.currentTime);
@@ -278,7 +259,6 @@ export default function RetroPomodoro({ isOpen, onClose, onTimerTick }) {
       whiteNoiseSource.connect(filter);
       filter.connect(gain);
       gain.connect(ctx.destination);
-
       whiteNoiseSource.start(0);
 
       noiseSourceRef.current = whiteNoiseSource;
@@ -299,60 +279,63 @@ export default function RetroPomodoro({ isOpen, onClose, onTimerTick }) {
     }
   }, [ambientVolume]);
 
-  // Keep state active in background even when popup is closed
-  if (!isOpen) {
-    return null;
-  }
+  if (!isOpen) return null;
 
   return (
     <aside
-      aria-label="Draggable Pomodoro Flip Clock"
+      aria-label="KAIRO Focus Pomodoro Clock"
       style={{ left: `${position.x}px`, top: `${position.y}px` }}
-      className="fixed z-50 select-none transition-shadow"
+      className="fixed z-50 select-none"
     >
-      <div className="retro-box bg-white shadow-[6px_6px_0px_#000] border-2 border-black w-72 sm:w-80">
-        
-        {/* Draggable Retro Pinstripe Titlebar Header */}
-        <div 
+      <div className="retro-box w-72 sm:w-80 overflow-hidden">
+        {/* Draggable Titlebar */}
+        <div
           onMouseDown={handleMouseDown}
           onTouchStart={handleTouchStart}
-          className="retro-titlebar-stripes border-b-2 border-black px-2 py-1.5 flex items-center justify-between cursor-grab active:cursor-grabbing"
-          title="Click and drag to move Pomodoro across screen"
+          className="retro-titlebar-stripes border-b-2 border-[var(--kairo-border-strong)] px-2.5 py-2 flex items-center justify-between cursor-grab active:cursor-grabbing"
+          title="Drag to move focus timer"
         >
-          {/* Close button */}
-          <div className="flex items-center gap-1.5 z-10">
-            <button
-              onClick={() => { sound.playClick(); if (onClose) onClose(); }}
-              className="w-4 h-4 bg-white border border-black flex items-center justify-center font-pixel text-[9px] hover:bg-black hover:text-white shadow-[1px_1px_0px_#000]"
-              title="Close Pomodoro popup (Timer keeps running in navbar)"
-            >
-              ■
-            </button>
+          <button
+            type="button"
+            onClick={() => {
+              sound.playClick();
+              onClose?.();
+            }}
+            className="w-5 h-5 bg-[var(--kairo-elevated)] text-[var(--kairo-fg)] border border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] flex items-center justify-center font-pixel text-[10px] hover:bg-[var(--kairo-primary)] hover:text-[var(--kairo-primary-fg)] cursor-pointer"
+            title="Hide Focus timer (keeps running in header)"
+            aria-label="Close Pomodoro popup"
+          >
+            ■
+          </button>
+
+          <div className="bg-[var(--kairo-elevated)] px-2.5 py-0.5 border border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] flex items-center gap-1.5">
+            <span className="text-[11px]" aria-hidden="true">🍅</span>
+            <span className="font-pixel text-[10px] font-bold tracking-wider text-[var(--kairo-fg)]">
+              KAIRO FOCUS
+            </span>
+            <Move className="w-2.5 h-2.5 text-[var(--kairo-muted)]" />
           </div>
 
-          {/* Title with drag indicator */}
-          <div className="z-10 bg-white px-2 py-0.5 border border-black flex items-center gap-1.5 shadow-[1px_1px_0px_#000]">
-            <span className="text-[10px]">🍅</span>
-            <span className="font-pixel text-[10px] font-bold tracking-wider">RETRO POMODORO</span>
-            <Move className="w-2.5 h-2.5 opacity-40 ml-0.5" />
-          </div>
-
-          <div className="z-10 flex items-center gap-1">
-            <span className={`w-2 h-2 border border-black inline-block ${isRunning ? 'bg-black animate-pulse' : 'bg-white'}`}></span>
-          </div>
+          <span
+            className={`w-2.5 h-2.5 rounded-full border border-[var(--kairo-border-strong)] ${
+              isRunning ? 'bg-[var(--kairo-accent)] animate-pulse' : 'bg-[var(--kairo-elevated)]'
+            }`}
+          />
         </div>
 
-        {/* Full Clock Body */}
-        <div className="p-3 space-y-3 font-mono text-xs bg-white">
-          
-          {/* Mode Tabs (Focus, Short Break, Long Break) */}
-          <div className="grid grid-cols-3 gap-1 border border-black p-0.5 bg-neutral-100">
+        {/* Body */}
+        <div className="p-4 space-y-3.5 font-mono text-xs bg-[var(--kairo-surface)] text-[var(--kairo-fg)]">
+          {/* Mode Switcher */}
+          <div className="grid grid-cols-3 gap-1 border border-[var(--kairo-border-subtle)] p-1 bg-[var(--kairo-elevated)] rounded-[var(--kairo-radius)]">
             {Object.keys(MODES).map((k) => (
               <button
                 key={k}
+                type="button"
                 onClick={() => handleModeChange(k)}
-                className={`py-1 text-[9px] font-pixel transition-none truncate ${
-                  mode === k ? 'bg-black text-white font-bold' : 'hover:bg-neutral-200 text-black'
+                className={`py-1 text-[10px] font-semibold rounded-[2px] cursor-pointer transition-colors duration-150 ${
+                  mode === k
+                    ? 'bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)]'
+                    : 'text-[var(--kairo-fg)] hover:bg-[var(--kairo-bg)]'
                 }`}
               >
                 {k === 'focus' ? 'FOCUS' : k === 'shortBreak' ? 'SHORT' : 'LONG'}
@@ -360,57 +343,53 @@ export default function RetroPomodoro({ isOpen, onClose, onTimerTick }) {
             ))}
           </div>
 
-          {/* Retro 1-Bit Flip Clock Display */}
-          <div className="p-2.5 bg-neutral-100 border-2 border-black flex items-center justify-center gap-2 shadow-[2px_2px_0px_#000]">
-            
-            {/* Minutes Flip Card */}
-            <div className="relative w-20 sm:w-24 h-16 sm:h-20 bg-black text-white rounded-none border-2 border-black flex flex-col items-center justify-center overflow-hidden shadow-[2px_2px_0px_#888]">
-              <div className="absolute inset-x-0 top-1/2 h-[1px] bg-neutral-700 z-20"></div>
-              <div className="absolute left-0 top-1/2 -translate-y-1/2 w-1.5 h-1 bg-white border-r border-black z-30"></div>
-              <div className="absolute right-0 top-1/2 -translate-y-1/2 w-1.5 h-1 bg-white border-l border-black z-30"></div>
-              
-              <div className={`font-mono text-3xl sm:text-4xl font-extrabold tracking-widest text-center transition-transform duration-150 ${flipMin ? 'scale-y-90' : 'scale-y-100'}`}>
+          {/* Focal Clock Display */}
+          <div className="p-4 bg-[var(--kairo-term-bg)] text-[var(--kairo-term-fg)] border-2 border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] flex items-center justify-center gap-3 shadow-[var(--kairo-shadow-sm)]">
+            <div className="text-center">
+              <div
+                className={`font-mono text-4xl sm:text-5xl font-bold tracking-widest transition-transform duration-150 ${
+                  flipMin ? 'scale-y-95' : 'scale-y-100'
+                }`}
+              >
                 {minutes}
               </div>
-              <span className="absolute bottom-0.5 text-[8px] font-pixel text-neutral-400">MIN</span>
+              <div className="text-[9px] text-[#A39A90] mt-0.5">MIN</div>
             </div>
 
-            {/* Blinking Colon Separator */}
-            <div className="font-mono text-2xl sm:text-3xl font-extrabold flex flex-col justify-center gap-1.5">
-              <span className={`w-2 h-2 bg-black inline-block ${isRunning ? 'animate-pulse' : ''}`}></span>
-              <span className={`w-2 h-2 bg-black inline-block ${isRunning ? 'animate-pulse' : ''}`}></span>
+            <div className="font-mono text-3xl font-bold pb-3 text-[var(--kairo-accent)]">
+              <span className={isRunning ? 'animate-pulse' : ''}>:</span>
             </div>
 
-            {/* Seconds Flip Card */}
-            <div className="relative w-20 sm:w-24 h-16 sm:h-20 bg-black text-white rounded-none border-2 border-black flex flex-col items-center justify-center overflow-hidden shadow-[2px_2px_0px_#888]">
-              <div className="absolute inset-x-0 top-1/2 h-[1px] bg-neutral-700 z-20"></div>
-              <div className="absolute left-0 top-1/2 -translate-y-1/2 w-1.5 h-1 bg-white border-r border-black z-30"></div>
-              <div className="absolute right-0 top-1/2 -translate-y-1/2 w-1.5 h-1 bg-white border-l border-black z-30"></div>
-              
-              <div className={`font-mono text-3xl sm:text-4xl font-extrabold tracking-widest text-center transition-transform duration-150 ${flipSec ? 'scale-y-90' : 'scale-y-100'}`}>
+            <div className="text-center">
+              <div
+                className={`font-mono text-4xl sm:text-5xl font-bold tracking-widest transition-transform duration-150 ${
+                  flipSec ? 'scale-y-95' : 'scale-y-100'
+                }`}
+              >
                 {seconds}
               </div>
-              <span className="absolute bottom-0.5 text-[8px] font-pixel text-neutral-400">SEC</span>
+              <div className="text-[9px] text-[#A39A90] mt-0.5">SEC</div>
             </div>
-
           </div>
 
-          {/* Cycle indicators (4-pomodoro set) */}
-          <div className="flex items-center justify-between text-[10px] font-mono px-1">
-            <span className="font-bold">CYCLE #{cycle}:</span>
+          {/* Cycle Indicators */}
+          <div className="flex items-center justify-between text-[11px] px-0.5">
+            <span className="text-[var(--kairo-muted)] font-semibold">Cycle #{cycle}</span>
             <div className="flex items-center gap-1">
               {[1, 2, 3, 4].map((step) => {
                 const currentStepInSet = ((cycle - 1) % 4) + 1;
                 const isDone = step < currentStepInSet;
                 const isCurrent = step === currentStepInSet;
-
                 return (
                   <div
                     key={step}
-                    className={`w-3.5 h-3.5 border border-black flex items-center justify-center text-[8px] font-pixel ${
-                      isDone ? 'bg-black text-white' : isCurrent && isRunning ? 'bg-black text-white animate-pulse' : 'bg-white'
+                    className={`w-4 h-4 border rounded-[2px] flex items-center justify-center text-[9px] font-bold ${
+                      isDone
+                        ? 'bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)] border-[var(--kairo-border-strong)]'
+                        : isCurrent && isRunning
+                          ? 'bg-[var(--kairo-accent)] text-[var(--kairo-accent-fg)] border-[var(--kairo-border-strong)] animate-pulse'
+                          : 'bg-[var(--kairo-elevated)] border-[var(--kairo-border-subtle)] text-[var(--kairo-muted)]'
                     }`}
-                    title={`Session ${step}/4`}
                   >
                     {step}
                   </div>
@@ -419,65 +398,66 @@ export default function RetroPomodoro({ isOpen, onClose, onTimerTick }) {
             </div>
           </div>
 
-          {/* Action Buttons: START/PAUSE, RESET */}
+          {/* Action Buttons */}
           <div className="grid grid-cols-2 gap-2">
             <button
+              type="button"
               onClick={handleTogglePlay}
-              className={`py-1.5 text-xs font-pixel flex items-center justify-center gap-1.5 border-2 border-black shadow-[2px_2px_0px_#000] active:translate-x-[1px] active:translate-y-[1px] ${
-                isRunning ? 'bg-white text-black hover:bg-neutral-100' : 'bg-black text-white hover:bg-neutral-800'
+              className={`h-9 text-xs font-bold flex items-center justify-center gap-1.5 rounded-[var(--kairo-radius)] cursor-pointer ${
+                isRunning ? 'retro-btn' : 'retro-btn-accent'
               }`}
             >
               {isRunning ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-              <span>{isRunning ? 'PAUSE' : 'START'}</span>
+              <span>{isRunning ? 'Pause' : 'Start'}</span>
             </button>
 
             <button
+              type="button"
               onClick={handleReset}
-              className="py-1.5 text-xs font-pixel flex items-center justify-center gap-1.5 border-2 border-black bg-white hover:bg-neutral-100 shadow-[2px_2px_0px_#000] active:translate-x-[1px] active:translate-y-[1px]"
+              className="h-9 text-xs font-semibold flex items-center justify-center gap-1.5 retro-btn"
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              <span>RESET</span>
+              <span>Reset</span>
             </button>
           </div>
 
-          {/* Ambient Noise Generator (Web Audio API) */}
-          <div className="border border-black p-2 bg-neutral-50 space-y-1.5">
-            <div className="flex items-center justify-between text-[10px] font-pixel">
-              <span className="flex items-center gap-1">
-                <Radio className="w-3 h-3" />
-                <span>AMBIENT FOCUS NOISE</span>
+          {/* Ambient Sound Generator */}
+          <div className="border border-[var(--kairo-border-subtle)] p-2.5 bg-[var(--kairo-elevated)] rounded-[var(--kairo-radius)] space-y-2">
+            <div className="flex items-center justify-between text-[10px] font-semibold">
+              <span className="flex items-center gap-1.5 text-[var(--kairo-fg)]">
+                <Radio className="w-3 h-3 text-[var(--kairo-primary)]" />
+                <span>Ambient Sound</span>
               </span>
-              <span className="text-[9px] uppercase font-mono font-bold">
-                {ambientSound}
-              </span>
+              <span className="uppercase text-[var(--kairo-muted)]">{ambientSound}</span>
             </div>
 
-            {/* Noise mode selector */}
             <div className="grid grid-cols-3 gap-1">
-              <button
-                onClick={() => { sound.playClick(); setAmbientSound('none'); }}
-                className={`py-0.5 text-[9px] font-pixel border border-black ${ambientSound === 'none' ? 'bg-black text-white font-bold' : 'bg-white hover:bg-neutral-100'}`}
-              >
-                OFF
-              </button>
-              <button
-                onClick={() => { sound.playClick(); setAmbientSound('white'); }}
-                className={`py-0.5 text-[9px] font-pixel border border-black ${ambientSound === 'white' ? 'bg-black text-white font-bold' : 'bg-white hover:bg-neutral-100'}`}
-              >
-                WHITE
-              </button>
-              <button
-                onClick={() => { sound.playClick(); setAmbientSound('rain'); }}
-                className={`py-0.5 text-[9px] font-pixel border border-black ${ambientSound === 'rain' ? 'bg-black text-white font-bold' : 'bg-white hover:bg-neutral-100'}`}
-              >
-                RAIN
-              </button>
+              {[
+                { id: 'none', label: 'Off' },
+                { id: 'white', label: 'White' },
+                { id: 'rain', label: 'Rain' },
+              ].map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => {
+                    sound.playClick();
+                    setAmbientSound(s.id);
+                  }}
+                  className={`py-1 text-[10px] font-semibold border rounded-[2px] cursor-pointer ${
+                    ambientSound === s.id
+                      ? 'bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)] border-[var(--kairo-border-strong)]'
+                      : 'bg-[var(--kairo-surface)] border-[var(--kairo-border-subtle)] text-[var(--kairo-fg)]'
+                  }`}
+                >
+                  {s.label}
+                </button>
+              ))}
             </div>
 
-            {/* Volume Slider */}
             {ambientSound !== 'none' && (
-              <div className="flex items-center gap-2 pt-1 text-[10px]">
-                <Volume2 className="w-3 h-3 flex-shrink-0" />
+              <div className="flex items-center gap-2 pt-0.5 text-[10px]">
+                <Volume2 className="w-3.5 h-3.5 shrink-0 text-[var(--kairo-muted)]" />
                 <input
                   type="range"
                   min="0.05"
@@ -485,17 +465,16 @@ export default function RetroPomodoro({ isOpen, onClose, onTimerTick }) {
                   step="0.05"
                   value={ambientVolume}
                   onChange={(e) => setAmbientVolume(parseFloat(e.target.value))}
-                  className="w-full accent-black cursor-pointer"
+                  aria-label="Ambient noise volume"
+                  className="w-full accent-[var(--kairo-primary)] cursor-pointer"
                 />
-                <span className="font-mono text-[9px] w-8 text-right">
+                <span className="w-8 text-right text-[var(--kairo-muted)]">
                   {Math.round(ambientVolume * 100)}%
                 </span>
               </div>
             )}
           </div>
-
         </div>
-
       </div>
     </aside>
   );
