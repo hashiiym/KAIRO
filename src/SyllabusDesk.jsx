@@ -20,6 +20,7 @@ import ProgressBar from './components/ui/ProgressBar';
 import RetroButton from './components/ui/RetroButton';
 import DropdownMenu from './components/ui/DropdownMenu';
 import EmptyState from './components/ui/EmptyState';
+import { parseCsv, parseSyllabusCsvRecords } from './utils/csv';
 
 export const INITIAL_SYLLABUS = [
   {
@@ -333,62 +334,24 @@ export default function SyllabusDesk({
         const text = event.target?.result;
         if (!text || typeof text !== 'string') return;
 
-        const lines = text
-          .split(/\r\n|\n|\r/)
-          .map((l) => l.trim())
-          .filter(Boolean);
-        if (lines.length === 0) {
+        const parsedRows = parseCsv(text);
+        if (parsedRows.length === 0) {
           setFeedbackMessage('CSV file is empty.');
           return;
         }
 
-        let subjectIdx = 0;
-        let moduleIdx = 1;
-        let topicIdx = 2;
-
-        const headerCols = lines[0]
-          .split(',')
-          .map((c) => c.trim().toLowerCase().replace(/^["']|["']$/g, ''));
-        const hasHeader = headerCols.some(
-          (c) => c.includes('subj') || c.includes('mod') || c.includes('top')
+        const currentItems = syllabusItemsRef.current || [];
+        const maxOrder = currentItems.reduce(
+          (max, item) =>
+            typeof item.sort_order === 'number' && Number.isFinite(item.sort_order)
+              ? Math.max(max, item.sort_order)
+              : max,
+          0
         );
-
-        if (hasHeader) {
-          const sIdx = headerCols.findIndex((c) => c.includes('subj') || c.includes('course'));
-          const mIdx = headerCols.findIndex(
-            (c) => c.includes('mod') || c.includes('unit') || c.includes('chap')
-          );
-          const tIdx = headerCols.findIndex(
-            (c) => c.includes('top') || c.includes('title') || c.includes('lesson')
-          );
-
-          if (sIdx !== -1) subjectIdx = sIdx;
-          if (mIdx !== -1) moduleIdx = mIdx;
-          if (tIdx !== -1) topicIdx = tIdx;
-        }
-
-        const newRecords = [];
-        const startIndex = hasHeader ? 1 : 0;
-
-        for (let i = startIndex; i < lines.length; i++) {
-          const cols = lines[i].split(',').map((c) => c.trim().replace(/^["']|["']$/g, ''));
-          if (cols.length < 2) continue;
-
-          const rawSubject = cols[subjectIdx] || 'GENERAL STUDIES';
-          const rawModule = cols[moduleIdx] || 'Module 1: Fundamentals';
-          const rawTopic = cols[topicIdx] || (cols.length > 2 ? cols[2] : cols[1]);
-          if (!rawTopic || !rawTopic.trim()) continue;
-
-          newRecords.push({
-            id: 'syl-' + Date.now() + '-' + i + '-' + Math.random().toString(36).substr(2, 4),
-            user_id: userId || null,
-            subject: rawSubject.trim().toUpperCase(),
-            module_name: rawModule.trim(),
-            topic: rawTopic.trim(),
-            is_learned: false,
-            is_revised: false,
-          });
-        }
+        const newRecords = parseSyllabusCsvRecords(text, {
+          userId: userId || null,
+          startingOrder: Math.max(maxOrder + 1, currentItems.length + 1),
+        });
 
         if (newRecords.length > 0) {
           sound.playComplete();
@@ -403,13 +366,13 @@ export default function SyllabusDesk({
           }
 
           const existingKeys = new Set(
-            syllabusItems.map((s) => `${s.subject}|${s.module_name}|${s.topic}`.toLowerCase())
+            currentItems.map((s) => `${s.subject}|${s.module_name}|${s.topic}`.toLowerCase())
           );
           const uniqueNew = newRecords.filter(
             (r) => !existingKeys.has(`${r.subject}|${r.module_name}|${r.topic}`.toLowerCase())
           );
 
-          updateLocalAndState([...syllabusItems, ...(uniqueNew.length > 0 ? uniqueNew : newRecords)]);
+          updateLocalAndState([...currentItems, ...(uniqueNew.length > 0 ? uniqueNew : newRecords)]);
           const subjectCount = new Set(newRecords.map((r) => r.subject)).size;
           setFeedbackMessage(
             `Imported ${newRecords.length} topics across ${subjectCount} subjects.`
