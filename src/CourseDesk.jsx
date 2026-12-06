@@ -14,6 +14,10 @@ import {
   SlidersHorizontal,
   List,
   Info,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Maximize2,
+  Minimize2,
 } from 'lucide-react';
 import { format, addDays, parseISO } from 'date-fns';
 import confetti from 'canvas-confetti';
@@ -125,6 +129,8 @@ export default function CourseDesk({
   const [activeTopicId, setActiveTopicId] = useState(null);
   const [collapsedModules, setCollapsedModules] = useState({});
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [showDesktopOutline, setShowDesktopOutline] = useState(true);
+  const [isTheatreMode, setIsTheatreMode] = useState(false);
 
   const [isFetchingVideo, setIsFetchingVideo] = useState(false);
   const [videoError, setVideoError] = useState('');
@@ -967,15 +973,50 @@ export default function CourseDesk({
   }
 
   // ── VIEW 2: CLASSROOM SPLIT VIEW ───────────────────────────────────────────
+  const isDesktopSidebarVisible = showDesktopOutline && !isTheatreMode;
+
   return (
     <RetroWindow
       title={`CLASSROOM // ${activeCourse.subject}`}
       subtitle={`${activeCourse.learned}/${activeCourse.total} LEARNED`}
       icon="📺"
       onClose={onClose}
-      bodyClassName="p-3 sm:p-4"
+      bodyClassName="p-3 sm:p-3.5"
       headerActions={
         <div className="flex items-center gap-1.5">
+          <div className="hidden lg:flex items-center gap-1.5">
+            <RetroButton
+              variant={isDesktopSidebarVisible ? 'secondary' : 'primary'}
+              size="xs"
+              onClick={() => {
+                if (isTheatreMode) {
+                  setIsTheatreMode(false);
+                  setShowDesktopOutline(true);
+                } else {
+                  setShowDesktopOutline((prev) => !prev);
+                }
+              }}
+              aria-pressed={isDesktopSidebarVisible}
+              title={isDesktopSidebarVisible ? 'Hide Course Outline' : 'Show Course Outline'}
+            >
+              {isDesktopSidebarVisible ? (
+                <PanelLeftClose className="w-3 h-3" />
+              ) : (
+                <PanelLeftOpen className="w-3 h-3" />
+              )}
+              <span>{isDesktopSidebarVisible ? 'Hide Outline' : 'Show Outline'}</span>
+            </RetroButton>
+            <RetroButton
+              variant={isTheatreMode ? 'primary' : 'secondary'}
+              size="xs"
+              onClick={() => setIsTheatreMode((prev) => !prev)}
+              aria-pressed={isTheatreMode}
+              title={isTheatreMode ? 'Exit Theatre Mode' : 'Theatre Mode — expand player & collapse outline'}
+            >
+              {isTheatreMode ? <Minimize2 className="w-3 h-3" /> : <Maximize2 className="w-3 h-3" />}
+              <span>{isTheatreMode ? 'Exit Theatre' : 'Theatre'}</span>
+            </RetroButton>
+          </div>
           <RetroButton
             variant="secondary"
             size="xs"
@@ -1036,167 +1077,180 @@ export default function CourseDesk({
           </aside>
         )}
 
-        {/* Desktop 29:71 Split Layout */}
+        {/* Desktop Split Layout (Sidebar optional/collapsible without unmounting iframe) */}
         <div className="flex flex-col lg:flex-row gap-4 lg:gap-5 items-start min-w-0">
           {/* LEFT SIDEBAR (~29%) */}
-          <aside className="hidden lg:flex w-full lg:w-[29%] lg:shrink-0 min-w-0 min-h-0 border border-[var(--kairo-border-strong)] bg-[var(--kairo-elevated)] rounded-[var(--kairo-radius)] shadow-[var(--kairo-shadow-sm)] flex-col lg:max-h-[min(580px,calc(100dvh-355px))] overflow-hidden">
-            {renderSidebarContent()}
-          </aside>
+          {isDesktopSidebarVisible && (
+            <aside className="hidden lg:flex w-full lg:w-[29%] lg:shrink-0 min-w-0 min-h-0 border border-[var(--kairo-border-strong)] bg-[var(--kairo-elevated)] rounded-[var(--kairo-radius)] shadow-[var(--kairo-shadow-sm)] flex-col lg:max-h-[min(600px,calc(100dvh-345px))] overflow-hidden">
+              {renderSidebarContent()}
+            </aside>
+          )}
 
-          {/* MAIN LECTURE AREA (~71%) */}
-          <section className="w-full lg:flex-1 min-w-0 min-h-0 space-y-2.5">
-            {/* Compact Module & Topic Heading */}
-            <div className="border border-[var(--kairo-border-subtle)] bg-[var(--kairo-elevated)] rounded-[var(--kairo-radius)] px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 min-w-0">
-              <div className="min-w-0 flex-1">
-                <div className="text-[11px] font-mono text-[var(--kairo-muted)] truncate">
-                  {activeTopic?.module_name || 'Module'}
-                </div>
-                <h3 className="text-sm sm:text-[15px] font-bold text-[var(--kairo-fg)] leading-snug break-words">
-                  {activeTopic?.topic || 'Select a topic from the course outline'}
-                </h3>
-              </div>
-              {activeTopic?.scheduled_date && (
-                <span className="px-2 py-0.5 text-[11px] font-semibold border border-[var(--kairo-primary)] bg-[var(--kairo-surface)] text-[var(--kairo-primary)] rounded-[var(--kairo-radius)] shrink-0">
-                  Scheduled: {String(activeTopic.scheduled_date).slice(0, 10)}
-                </span>
-              )}
-            </div>
-
-            {/* Responsive 16:9 YouTube Player Stage (identical dimensions across loading/video/error) */}
+          {/* MAIN LECTURE AREA */}
+          <section className="w-full lg:flex-1 min-w-0 min-h-0">
             <div
-              data-testid="classroom-player-box"
-              className="kairo-player-stage border-2 border-[var(--kairo-border-strong)] bg-[#1B1B1B] rounded-[var(--kairo-radius)] shadow-[var(--kairo-shadow)] overflow-hidden"
+              className={`kairo-player-shell space-y-2 ${
+                isTheatreMode ? 'kairo-player-shell--theatre' : ''
+              }`}
             >
-              {isFetchingVideo ? (
-                <div className="absolute inset-0 flex items-center justify-center p-4 sm:p-6 overflow-y-auto">
-                  <div className="text-[#F7F0E8] text-center space-y-2 max-w-md">
-                    <div className="font-pixel text-xs tracking-wider animate-pulse">
-                      FETCHING LECTURE STREAM…
-                    </div>
-                    <div className="text-xs opacity-75 break-words">
-                      {activeTopic?.subject} — {activeTopic?.topic}
-                    </div>
+              {/* Compact Unbordered Lecture Heading */}
+              <div className="px-0.5 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 min-w-0">
+                <div className="min-w-0 flex-1">
+                  <div className="text-[11px] font-mono text-[var(--kairo-muted)] truncate">
+                    {activeTopic?.module_name || 'Module'}
                   </div>
+                  <h3 className="text-sm sm:text-[15px] font-bold text-[var(--kairo-fg)] leading-snug break-words">
+                    {activeTopic?.topic || 'Select a topic from the course outline'}
+                  </h3>
                 </div>
-              ) : activeTopic?.video_id ? (
-                <iframe
-                  key={activeTopic.video_id}
-                  className="absolute inset-0 w-full h-full block border-0"
-                  src={`https://www.youtube.com/embed/${activeTopic.video_id}?rel=0`}
-                  title={activeTopic.topic}
-                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-                  allowFullScreen
-                />
-              ) : (
-                <div className="absolute inset-0 flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
-                  <div className="text-[#F7F0E8] text-center max-w-md space-y-2.5">
-                    <div className="font-pixel text-xs text-[#F3701E] uppercase">
-                      NO VIDEO STREAM LOADED
-                    </div>
-                    <p className="text-xs opacity-85 leading-relaxed break-words">
-                      {videoError || 'No lecture video is bound to this topic yet.'}
-                    </p>
-                    <div className="flex items-center justify-center gap-2 flex-wrap">
-                      <RetroButton variant="secondary" size="sm" onClick={handleRetryFetchVideo}>
-                        Retry Auto-Fetch
-                      </RetroButton>
-                      <RetroButton
-                        variant="accent"
-                        size="sm"
-                        onClick={() => setShowVideoSettings(true)}
-                      >
-                        Paste YouTube URL
-                      </RetroButton>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Player Control Bar */}
-            <div className="border border-[var(--kairo-border-subtle)] bg-[var(--kairo-elevated)] rounded-[var(--kairo-radius)] px-3 py-2 space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <RetroButton
-                    variant="secondary"
-                    size="sm"
-                    onClick={handlePrevTopic}
-                    disabled={activeTopicIndex <= 0}
-                  >
-                    &lt; Prev
-                  </RetroButton>
-                  <RetroButton
-                    variant="secondary"
-                    size="sm"
-                    onClick={handleNextTopic}
-                    disabled={activeTopicIndex < 0 || activeTopicIndex >= linearTopics.length - 1}
-                  >
-                    Next &gt;
-                  </RetroButton>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <RetroButton
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => setShowVideoSettings((v) => !v)}
-                    aria-expanded={showVideoSettings}
-                    title="Replace or bind a custom YouTube URL"
-                  >
-                    <SlidersHorizontal className="w-3.5 h-3.5" />
-                    <span>Video Settings</span>
-                  </RetroButton>
-
-                  <RetroButton
-                    variant="secondary"
-                    size="sm"
-                    onClick={handleSwapVideo}
-                    disabled={!activeTopic || altVideoList.length === 0}
-                    title={
-                      altVideoList.length > 0
-                        ? `Cycle to next cached lecture (${altVideoList.length} alternate options)`
-                        : 'No alternate video IDs cached for this topic'
-                    }
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                    <span>Swap Video {altVideoList.length > 0 ? `(${altVideoList.length})` : ''}</span>
-                  </RetroButton>
-
-                  {/* Primary Orange Complete & Next CTA */}
-                  <RetroButton
-                    variant="accent"
-                    size="sm"
-                    onClick={handleCompleteAndNext}
-                    disabled={!activeTopic}
-                  >
-                    <Check className="w-3.5 h-3.5" />
-                    <span>Complete &amp; Next</span>
-                  </RetroButton>
-                </div>
+                {activeTopic?.scheduled_date && (
+                  <span className="px-2 py-0.5 text-[11px] font-semibold border border-[var(--kairo-primary)] bg-[var(--kairo-elevated)] text-[var(--kairo-primary)] rounded-[var(--kairo-radius)] shrink-0">
+                    Scheduled: {String(activeTopic.scheduled_date).slice(0, 10)}
+                  </span>
+                )}
               </div>
 
-              {/* Manual YouTube URL Replacement inside Video Settings */}
-              {showVideoSettings && (
-                <form
-                  onSubmit={handleSaveCustomUrl}
-                  className="pt-2.5 border-t border-[var(--kairo-border-subtle)] flex flex-col sm:flex-row items-stretch sm:items-center gap-2"
-                >
-                  <label className="flex items-center gap-1.5 text-xs font-semibold shrink-0 text-[var(--kairo-fg)]">
-                    <LinkIcon className="w-3.5 h-3.5" />
-                    <span>Paste YouTube URL:</span>
-                  </label>
-                  <input
-                    type="text"
-                    value={customUrlInput}
-                    onChange={(e) => setCustomUrlInput(e.target.value)}
-                    placeholder="https://www.youtube.com/watch?v=... or https://youtu.be/..."
-                    className="flex-1 border border-[var(--kairo-border-subtle)] focus:border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] px-2.5 py-1.5 text-xs font-mono bg-[var(--kairo-surface)] text-[var(--kairo-fg)] outline-none"
+              {/* Responsive 16:9 YouTube Player Stage (identical dimensions across loading/video/error) */}
+              <div
+                data-testid="classroom-player-box"
+                className="kairo-player-stage border-2 border-[var(--kairo-border-strong)] bg-[#1B1B1B] rounded-[var(--kairo-radius)] shadow-[var(--kairo-shadow)] overflow-hidden"
+              >
+                {isFetchingVideo ? (
+                  <div className="absolute inset-0 flex items-center justify-center p-4 sm:p-6 overflow-y-auto">
+                    <div className="text-[#F7F0E8] text-center space-y-2 max-w-md">
+                      <div className="font-pixel text-xs tracking-wider animate-pulse">
+                        FETCHING LECTURE STREAM…
+                      </div>
+                      <div className="text-xs opacity-75 break-words">
+                        {activeTopic?.subject} — {activeTopic?.topic}
+                      </div>
+                    </div>
+                  </div>
+                ) : activeTopic?.video_id ? (
+                  <iframe
+                    key={activeTopic.video_id}
+                    className="absolute inset-0 w-full h-full block border-0"
+                    src={`https://www.youtube.com/embed/${activeTopic.video_id}?rel=0`}
+                    title={activeTopic.topic}
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                    allowFullScreen
                   />
-                  <RetroButton type="submit" variant="primary" size="sm">
-                    Save Video
-                  </RetroButton>
-                </form>
-              )}
+                ) : (
+                  <div className="absolute inset-0 flex items-center justify-center p-3 sm:p-5 overflow-y-auto">
+                    <div className="text-[#F7F0E8] text-center max-w-md space-y-2.5">
+                      <div className="font-pixel text-xs text-[#F3701E] uppercase">
+                        NO VIDEO STREAM LOADED
+                      </div>
+                      <p className="text-xs opacity-85 leading-relaxed break-words">
+                        {videoError || 'No lecture video is bound to this topic yet.'}
+                      </p>
+                      <div className="flex items-center justify-center gap-2 flex-wrap">
+                        <RetroButton variant="secondary" size="sm" onClick={handleRetryFetchVideo}>
+                          Retry Auto-Fetch
+                        </RetroButton>
+                        <RetroButton
+                          variant="accent"
+                          size="sm"
+                          onClick={() => setShowVideoSettings(true)}
+                        >
+                          Paste YouTube URL
+                        </RetroButton>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Player Control Bar (aligned exactly to video width) */}
+              <div className="border border-[var(--kairo-border-subtle)] bg-[var(--kairo-elevated)] rounded-[var(--kairo-radius)] px-2.5 py-2 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <div className="flex items-center gap-1.5">
+                    <RetroButton
+                      variant="secondary"
+                      size="sm"
+                      className="px-1.5 text-[11px] 2xl:px-2.5 2xl:text-xs"
+                      onClick={handlePrevTopic}
+                      disabled={activeTopicIndex <= 0}
+                    >
+                      &lt; Prev
+                    </RetroButton>
+                    <RetroButton
+                      variant="secondary"
+                      size="sm"
+                      className="px-1.5 text-[11px] 2xl:px-2.5 2xl:text-xs"
+                      onClick={handleNextTopic}
+                      disabled={activeTopicIndex < 0 || activeTopicIndex >= linearTopics.length - 1}
+                    >
+                      Next &gt;
+                    </RetroButton>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <RetroButton
+                      variant="secondary"
+                      size="sm"
+                      className="px-1.5 text-[11px] 2xl:px-2.5 2xl:text-xs"
+                      onClick={() => setShowVideoSettings((v) => !v)}
+                      aria-expanded={showVideoSettings}
+                      title="Replace or bind a custom YouTube URL"
+                    >
+                      <SlidersHorizontal className="w-3 h-3 shrink-0" />
+                      <span>Video Settings</span>
+                    </RetroButton>
+
+                    <RetroButton
+                      variant="secondary"
+                      size="sm"
+                      className="px-1.5 text-[11px] 2xl:px-2.5 2xl:text-xs"
+                      onClick={handleSwapVideo}
+                      disabled={!activeTopic || altVideoList.length === 0}
+                      title={
+                        altVideoList.length > 0
+                          ? `Cycle to next cached lecture (${altVideoList.length} alternate options)`
+                          : 'No alternate video IDs cached for this topic'
+                      }
+                    >
+                      <RefreshCw className="w-3 h-3 shrink-0" />
+                      <span>Swap Video {altVideoList.length > 0 ? `(${altVideoList.length})` : ''}</span>
+                    </RetroButton>
+
+                    {/* Primary Orange Complete & Next CTA */}
+                    <RetroButton
+                      variant="accent"
+                      size="sm"
+                      className="px-2 text-[11px] 2xl:px-3 2xl:text-xs"
+                      onClick={handleCompleteAndNext}
+                      disabled={!activeTopic}
+                    >
+                      <Check className="w-3 h-3 shrink-0" />
+                      <span>Complete &amp; Next</span>
+                    </RetroButton>
+                  </div>
+                </div>
+
+                {/* Manual YouTube URL Replacement inside Video Settings */}
+                {showVideoSettings && (
+                  <form
+                    onSubmit={handleSaveCustomUrl}
+                    className="pt-2 border-t border-[var(--kairo-border-subtle)] flex flex-col sm:flex-row items-stretch sm:items-center gap-2"
+                  >
+                    <label className="flex items-center gap-1.5 text-xs font-semibold shrink-0 text-[var(--kairo-fg)]">
+                      <LinkIcon className="w-3.5 h-3.5" />
+                      <span>Paste YouTube URL:</span>
+                    </label>
+                    <input
+                      type="text"
+                      value={customUrlInput}
+                      onChange={(e) => setCustomUrlInput(e.target.value)}
+                      placeholder="https://www.youtube.com/watch?v=... or https://youtu.be/..."
+                      className="flex-1 border border-[var(--kairo-border-subtle)] focus:border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] px-2.5 py-1.5 text-xs font-mono bg-[var(--kairo-surface)] text-[var(--kairo-fg)] outline-none"
+                    />
+                    <RetroButton type="submit" variant="primary" size="sm">
+                      Save Video
+                    </RetroButton>
+                  </form>
+                )}
+              </div>
             </div>
           </section>
         </div>

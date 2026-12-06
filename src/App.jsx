@@ -66,7 +66,7 @@ const WORKSPACE_VIEWS = [
   {
     id: 'classroom',
     label: 'Classroom',
-    subtitle: 'Structured lectures with fetch-once caching.',
+    subtitle: 'Learn at your own pace.',
     menuHint: 'Course lobby & video player',
     icon: Tv,
   },
