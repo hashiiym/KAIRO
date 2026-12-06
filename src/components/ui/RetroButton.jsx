@@ -13,9 +13,9 @@ const VARIANT_CLASSES = {
 
 const SIZE_CLASSES = {
   xs: 'h-7 px-2 text-[11px]',
-  sm: 'h-8 px-2.5 text-xs',
-  md: 'h-[var(--kairo-btn-h)] px-3.5 text-xs sm:text-sm',
-  lg: 'h-10 px-4 text-sm',
+  sm: 'min-h-[40px] md:min-h-0 h-8 px-2.5 text-xs',
+  md: 'min-h-[40px] md:min-h-0 h-[var(--kairo-btn-h)] px-3.5 text-xs sm:text-sm',
+  lg: 'min-h-[40px] md:min-h-0 h-10 px-4 text-sm',
 };
 
 export default function RetroButton({

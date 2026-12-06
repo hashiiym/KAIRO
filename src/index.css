@@ -110,13 +110,18 @@
     }
   }
 
+  html,
   body {
     margin: 0;
     padding: 0;
+    max-width: 100%;
+    overflow-x: hidden;
+  }
+
+  body {
     font-family: 'IBM Plex Mono', 'Space Mono', monospace;
     background-color: var(--kairo-bg);
     color: var(--kairo-fg);
-    overflow-x: hidden;
     transition: background-color 150ms ease, color 150ms ease;
   }
 

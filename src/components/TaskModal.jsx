@@ -60,12 +60,13 @@ export default function TaskModal({
   };
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} maxWidth="max-w-lg">
+    <Modal isOpen={isOpen} onClose={onClose} maxWidth="max-w-lg" fullScreenMobile>
       <RetroWindow
         title={task ? 'EDIT TASK' : 'NEW TASK'}
         subtitle="TASK RECORD"
         onClose={onClose}
         icon="📝"
+        className="h-full md:h-auto rounded-none md:rounded-[var(--kairo-radius)] border-0 md:border-2"
       >
         <form onSubmit={handleSubmit} className="space-y-3.5 font-mono text-xs">
           <div>
@@ -75,20 +76,20 @@ export default function TaskModal({
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="e.g. Complete module 3 review"
-              className="w-full border border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] p-2 text-sm bg-[var(--kairo-elevated)] text-[var(--kairo-fg)] outline-none"
+              className="w-full min-h-[40px] md:min-h-0 border border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] p-2 text-base md:text-sm bg-[var(--kairo-elevated)] text-[var(--kairo-fg)] outline-none"
               required
               autoFocus
             />
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div>
               <label className="block font-semibold mb-1 text-[11px]">Date</label>
               <input
                 type="date"
                 value={date}
                 onChange={(e) => setDate(e.target.value)}
-                className="w-full border border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] p-2 bg-[var(--kairo-elevated)] text-[var(--kairo-fg)]"
+                className="w-full min-h-[40px] md:min-h-0 border border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] p-2 text-base md:text-xs bg-[var(--kairo-elevated)] text-[var(--kairo-fg)]"
                 required
               />
             </div>
@@ -99,18 +100,18 @@ export default function TaskModal({
                 type="time"
                 value={time}
                 onChange={(e) => setTime(e.target.value)}
-                className="w-full border border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] p-2 bg-[var(--kairo-elevated)] text-[var(--kairo-fg)]"
+                className="w-full min-h-[40px] md:min-h-0 border border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] p-2 text-base md:text-xs bg-[var(--kairo-elevated)] text-[var(--kairo-fg)]"
               />
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div>
               <label className="block font-semibold mb-1 text-[11px]">Priority</label>
               <select
                 value={priority}
                 onChange={(e) => setPriority(e.target.value)}
-                className="w-full border border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] p-2 bg-[var(--kairo-elevated)] text-[var(--kairo-fg)]"
+                className="w-full min-h-[40px] md:min-h-0 border border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] p-2 text-base md:text-xs bg-[var(--kairo-elevated)] text-[var(--kairo-fg)]"
               >
                 <option value="LOW">LOW</option>
                 <option value="MEDIUM">MEDIUM</option>
@@ -126,7 +127,7 @@ export default function TaskModal({
                 value={tag}
                 onChange={(e) => setTag(e.target.value.toUpperCase().replace(/^#/, ''))}
                 placeholder="WORK, STUDY…"
-                className="w-full border border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] p-2 bg-[var(--kairo-elevated)] text-[var(--kairo-fg)] uppercase"
+                className="w-full min-h-[40px] md:min-h-0 border border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] p-2 text-base md:text-xs bg-[var(--kairo-elevated)] text-[var(--kairo-fg)] uppercase"
               />
               <datalist id="task-modal-tags">
                 {TAG_OPTIONS.map((t) => (
@@ -141,7 +142,7 @@ export default function TaskModal({
             <select
               value={reminder}
               onChange={(e) => setReminder(e.target.value)}
-              className="w-full border border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] p-2 bg-[var(--kairo-elevated)] text-[var(--kairo-fg)]"
+              className="w-full min-h-[40px] md:min-h-0 border border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] p-2 text-base md:text-xs bg-[var(--kairo-elevated)] text-[var(--kairo-fg)]"
             >
               <option value="none">No Alert</option>
               <option value="at_time">At exact task time</option>
@@ -159,7 +160,7 @@ export default function TaskModal({
               onChange={(e) => setNotes(e.target.value)}
               rows={3}
               placeholder="Additional details or checklist…"
-              className="w-full border border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] p-2 bg-[var(--kairo-elevated)] text-[var(--kairo-fg)]"
+              className="w-full border border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] p-2 text-base md:text-xs bg-[var(--kairo-elevated)] text-[var(--kairo-fg)]"
             />
           </div>
 

@@ -204,11 +204,11 @@ export default function CalendarDesk({
         />
 
         {/* Center Navigation */}
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 w-full md:w-auto justify-between md:justify-center">
           <button
             type="button"
             onClick={handlePrev}
-            className="w-7 h-7 border border-[var(--kairo-border-subtle)] bg-[var(--kairo-surface)] hover:bg-[var(--kairo-primary)] hover:text-[var(--kairo-primary-fg)] hover:border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] flex items-center justify-center cursor-pointer transition-colors duration-150"
+            className="min-h-[40px] min-w-[40px] md:min-h-0 md:min-w-0 w-7 h-7 border border-[var(--kairo-border-subtle)] bg-[var(--kairo-surface)] hover:bg-[var(--kairo-primary)] hover:text-[var(--kairo-primary-fg)] hover:border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] flex items-center justify-center cursor-pointer transition-colors duration-150 shrink-0"
             title="Previous period"
             aria-label="Previous period"
           >
@@ -218,19 +218,19 @@ export default function CalendarDesk({
           <button
             type="button"
             onClick={handleToday}
-            className="px-2.5 h-7 border border-[var(--kairo-border-subtle)] bg-[var(--kairo-surface)] hover:bg-[var(--kairo-accent)] hover:text-[var(--kairo-accent-fg)] hover:border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] font-semibold text-[11px] cursor-pointer transition-colors duration-150"
+            className="min-h-[40px] md:min-h-0 px-2.5 h-7 border border-[var(--kairo-border-subtle)] bg-[var(--kairo-surface)] hover:bg-[var(--kairo-accent)] hover:text-[var(--kairo-accent-fg)] hover:border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] font-semibold text-[11px] cursor-pointer transition-colors duration-150 shrink-0"
           >
             Today
           </button>
 
-          <span className="font-pixel font-bold text-xs px-2 text-center min-w-[140px] sm:min-w-[175px] text-[var(--kairo-fg)]">
+          <span className="font-pixel font-bold text-[11px] md:text-xs px-1.5 md:px-2 text-center min-w-0 flex-1 md:flex-none md:min-w-[175px] truncate text-[var(--kairo-fg)]">
             {headerTitle}
           </span>
 
           <button
             type="button"
             onClick={handleNext}
-            className="w-7 h-7 border border-[var(--kairo-border-subtle)] bg-[var(--kairo-surface)] hover:bg-[var(--kairo-primary)] hover:text-[var(--kairo-primary-fg)] hover:border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] flex items-center justify-center cursor-pointer transition-colors duration-150"
+            className="min-h-[40px] min-w-[40px] md:min-h-0 md:min-w-0 w-7 h-7 border border-[var(--kairo-border-subtle)] bg-[var(--kairo-surface)] hover:bg-[var(--kairo-primary)] hover:text-[var(--kairo-primary-fg)] hover:border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] flex items-center justify-center cursor-pointer transition-colors duration-150 shrink-0"
             title="Next period"
             aria-label="Next period"
           >
@@ -245,7 +245,7 @@ export default function CalendarDesk({
             sound.playClick();
             onOpenGoogleSync();
           }}
-          className="px-2.5 h-7 border border-[var(--kairo-border-subtle)] bg-[var(--kairo-surface)] hover:border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] text-[11px] font-mono flex items-center gap-1.5 cursor-pointer transition-colors duration-150"
+          className="min-h-[40px] md:min-h-0 px-2.5 h-7 border border-[var(--kairo-border-subtle)] bg-[var(--kairo-surface)] hover:border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] text-[11px] font-mono flex items-center gap-1.5 cursor-pointer transition-colors duration-150"
           title="Configure Google Calendar Sync"
         >
           <span
@@ -259,174 +259,318 @@ export default function CalendarDesk({
 
       {/* VIEW 1: MONTHLY MATRIX */}
       {activeView === 'month' && (
-        <div className="border border-[var(--kairo-border-strong)] bg-[var(--kairo-elevated)] rounded-[var(--kairo-radius)] overflow-hidden">
-          <div className="grid grid-cols-7 border-b border-[var(--kairo-border-strong)] bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)] text-center font-pixel text-[10px] py-1.5 font-bold">
-            <div>SUN</div>
-            <div>MON</div>
-            <div>TUE</div>
-            <div>WED</div>
-            <div>THU</div>
-            <div>FRI</div>
-            <div>SAT</div>
-          </div>
+        <div className="space-y-3">
+          <div className="border border-[var(--kairo-border-strong)] bg-[var(--kairo-elevated)] rounded-[var(--kairo-radius)] overflow-hidden">
+            <div className="grid grid-cols-7 border-b border-[var(--kairo-border-strong)] bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)] text-center font-pixel text-[10px] py-1.5 font-bold">
+              {['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'].map((lbl) => (
+                <div key={lbl}>
+                  <span className="md:hidden">{lbl[0]}</span>
+                  <span className="hidden md:inline">{lbl}</span>
+                </div>
+              ))}
+            </div>
 
-          <div className="grid grid-cols-7 divide-x divide-y divide-[var(--kairo-border-subtle)]">
-            {monthDays.map((day, idx) => {
-              const dateStr = format(day, 'yyyy-MM-dd');
-              const isCurrentMonth = isSameMonth(day, currentMonth);
-              const isSelected = isSameDay(day, selectedDayObj);
-              const isToday = isSameDay(day, new Date());
-              const items = getItemsForDate(dateStr);
-              const taskCount = items.filter((i) => i.isTask).length;
-              const classCount = items.filter((i) => i.isClass).length;
-              const gcalCount = items.filter((i) => i.isGCal).length;
+            <div className="grid grid-cols-7 divide-x divide-y divide-[var(--kairo-border-subtle)]">
+              {monthDays.map((day, idx) => {
+                const dateStr = format(day, 'yyyy-MM-dd');
+                const isCurrentMonth = isSameMonth(day, currentMonth);
+                const isSelected = isSameDay(day, selectedDayObj);
+                const isToday = isSameDay(day, new Date());
+                const items = getItemsForDate(dateStr);
+                const taskCount = items.filter((i) => i.isTask).length;
+                const classCount = items.filter((i) => i.isClass).length;
+                const gcalCount = items.filter((i) => i.isGCal).length;
+                const hasHighPriority = items.some(
+                  (i) => i.isTask && !i.completed && (i.priority || '').toUpperCase() === 'HIGH'
+                );
 
-              return (
-                <div
-                  key={idx}
-                  onClick={() => handleDayClick(day)}
-                  style={isToday ? { backgroundColor: 'var(--kairo-today-bg)' } : undefined}
-                  className={`group min-h-[76px] sm:min-h-[96px] p-1.5 flex flex-col justify-between cursor-pointer transition-colors duration-150 ${
-                    isSelected
-                      ? 'ring-2 ring-[var(--kairo-primary)] ring-inset bg-[var(--kairo-surface)]'
-                      : 'hover:bg-[var(--kairo-surface)]'
-                  } ${!isCurrentMonth ? 'opacity-40' : ''}`}
-                >
-                  {/* Date Header */}
-                  <div className="flex items-center justify-between text-[11px] gap-1">
-                    <span
-                      className={`w-5 h-5 rounded-[var(--kairo-radius)] flex items-center justify-center font-mono font-bold ${
-                        isToday
-                          ? 'bg-[var(--kairo-accent)] text-[var(--kairo-accent-fg)] border border-[var(--kairo-border-strong)]'
-                          : 'text-[var(--kairo-fg)]'
-                      }`}
-                    >
-                      {format(day, 'd')}
-                    </span>
+                return (
+                  <div
+                    key={idx}
+                    onClick={() => handleDayClick(day)}
+                    style={isToday ? { backgroundColor: 'var(--kairo-today-bg)' } : undefined}
+                    className={`group min-h-[54px] md:min-h-[96px] p-1 md:p-1.5 flex flex-col justify-between cursor-pointer transition-colors duration-150 ${
+                      isSelected
+                        ? 'ring-2 ring-[var(--kairo-primary)] ring-inset bg-[var(--kairo-surface)]'
+                        : 'hover:bg-[var(--kairo-surface)]'
+                    } ${!isCurrentMonth ? 'opacity-40' : ''}`}
+                  >
+                    {/* Date Header */}
+                    <div className="flex items-center justify-center md:justify-between text-[11px] gap-1">
+                      <span
+                        className={`w-6 h-6 md:w-5 md:h-5 rounded-[var(--kairo-radius)] flex items-center justify-center font-mono font-bold ${
+                          isToday
+                            ? 'bg-[var(--kairo-accent)] text-[var(--kairo-accent-fg)] border border-[var(--kairo-border-strong)]'
+                            : 'text-[var(--kairo-fg)]'
+                        }`}
+                      >
+                        {format(day, 'd')}
+                      </span>
 
-                    <div className="flex items-center gap-0.5">
-                      {classCount > 0 && (
-                        <span
-                          className="text-[9px] font-mono font-bold bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)] px-1 rounded-[2px] leading-tight"
-                          title={`${classCount} scheduled classes`}
+                      <div className="hidden md:flex items-center gap-0.5">
+                        {classCount > 0 && (
+                          <span
+                            className="text-[9px] font-mono font-bold bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)] px-1 rounded-[2px] leading-tight"
+                            title={`${classCount} scheduled classes`}
+                          >
+                            {classCount}C
+                          </span>
+                        )}
+                        {taskCount > 0 && (
+                          <span
+                            className="text-[9px] font-mono font-bold border border-[var(--kairo-border-strong)] bg-[var(--kairo-surface)] text-[var(--kairo-fg)] px-1 rounded-[2px] leading-tight"
+                            title={`${taskCount} tasks`}
+                          >
+                            {taskCount}T
+                          </span>
+                        )}
+                        {gcalCount > 0 && (
+                          <span
+                            className="text-[9px] font-mono border border-[var(--kairo-border-subtle)] text-[var(--kairo-muted)] px-1 rounded-[2px] leading-tight"
+                            title={`${gcalCount} Google events`}
+                          >
+                            G
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Mobile Dot Indicators (< 768px) */}
+                    {items.length > 0 && (
+                      <div className="flex md:hidden items-center justify-center gap-1 py-0.5">
+                        {(hasHighPriority || isToday) && taskCount > 0 && (
+                          <span className="w-2 h-2 rounded-full bg-[var(--kairo-accent)] border border-[var(--kairo-border-strong)]" />
+                        )}
+                        {(classCount > 0 || gcalCount > 0) && (
+                          <span className="w-2 h-2 rounded-full bg-[var(--kairo-primary)] border border-[var(--kairo-border-strong)]" />
+                        )}
+                        {taskCount > 0 && !hasHighPriority && !isToday && (
+                          <span className="w-2 h-2 rounded-full bg-[var(--kairo-fg)] opacity-75" />
+                        )}
+                      </div>
+                    )}
+
+                    {/* Desktop Preview Items (hidden on mobile < 768px) */}
+                    <div className="hidden md:block space-y-1 mt-1 overflow-hidden flex-1">
+                      {items.slice(0, 2).map((item, i) => {
+                        if (item.isClass) {
+                          return (
+                            <button
+                              key={item.id || i}
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                sound.playClick();
+                                onOpenClassroomTopic?.(item);
+                              }}
+                              style={{ backgroundColor: 'var(--kairo-class-bg)' }}
+                              className={`w-full text-left text-[10px] truncate px-1 py-0.5 border border-[var(--kairo-primary)] rounded-[2px] font-mono leading-tight cursor-pointer transition-colors duration-150 hover:bg-[var(--kairo-primary)] hover:text-[var(--kairo-primary-fg)] ${
+                                item.is_learned
+                                  ? 'line-through opacity-65 text-[var(--kairo-muted)]'
+                                  : 'text-[var(--kairo-fg)] font-semibold'
+                              }`}
+                              title={`[CLASS] ${item.subject}: ${item.topic} (Click to open Classroom)`}
+                            >
+                              <span className="bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)] px-1 mr-1 text-[8px] font-bold rounded-[1px]">
+                                [CLASS]
+                              </span>
+                              <span>{item.topic}</span>
+                            </button>
+                          );
+                        }
+
+                        const isHighPriority = (item.priority || '').toUpperCase() === 'HIGH';
+
+                        if (item.isGCal) {
+                          return (
+                            <div
+                              key={i}
+                              style={{ backgroundColor: 'var(--kairo-gcal-bg)' }}
+                              className="text-[10px] truncate px-1 py-0.5 border border-dashed border-[var(--kairo-primary)] rounded-[2px] font-mono leading-tight text-[var(--kairo-fg)]"
+                              title={`[G-Cal] ${item.title}`}
+                            >
+                              [G] {item.title}
+                            </div>
+                          );
+                        }
+
+                        return (
+                          <div
+                            key={item.id || i}
+                            className={`text-[10px] truncate px-1 py-0.5 border rounded-[2px] font-mono leading-tight ${
+                              item.completed
+                                ? 'line-through text-[var(--kairo-muted)] bg-[var(--kairo-surface)] border-[var(--kairo-border-subtle)] opacity-60'
+                                : isHighPriority
+                                  ? 'border-[var(--kairo-border-strong)] bg-[var(--kairo-accent)] text-[var(--kairo-accent-fg)] font-bold'
+                                  : 'border-[var(--kairo-border-subtle)] bg-[var(--kairo-surface)] text-[var(--kairo-fg)]'
+                            }`}
+                            title={item.title}
+                          >
+                            {isHighPriority ? `! ${item.title}` : `• ${item.title}`}
+                          </div>
+                        );
+                      })}
+
+                      {items.length > 2 && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            sound.playClick();
+                            setOverflowModalDate(dateStr);
+                          }}
+                          className="text-[10px] font-mono font-bold text-[var(--kairo-primary)] hover:underline pl-0.5 cursor-pointer block text-left"
+                          title={`View all ${items.length} events on ${dateStr}`}
                         >
-                          {classCount}C
-                        </span>
-                      )}
-                      {taskCount > 0 && (
-                        <span
-                          className="text-[9px] font-mono font-bold border border-[var(--kairo-border-strong)] bg-[var(--kairo-surface)] text-[var(--kairo-fg)] px-1 rounded-[2px] leading-tight"
-                          title={`${taskCount} tasks`}
-                        >
-                          {taskCount}T
-                        </span>
-                      )}
-                      {gcalCount > 0 && (
-                        <span
-                          className="text-[9px] font-mono border border-[var(--kairo-border-subtle)] text-[var(--kairo-muted)] px-1 rounded-[2px] leading-tight"
-                          title={`${gcalCount} Google events`}
-                        >
-                          G
-                        </span>
+                          +{items.length - 2} more
+                        </button>
                       )}
                     </div>
-                  </div>
 
-                  {/* Preview Items (prioritized order: HIGH > [CLASS] > MEDIUM > LOW > G-Cal) */}
-                  <div className="space-y-1 mt-1 overflow-hidden flex-1">
-                    {items.slice(0, 2).map((item, i) => {
+                    {/* Desktop Quick Add Task button */}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        sound.playClick();
+                        onQuickAddTaskOnDate(dateStr);
+                      }}
+                      className="hidden md:inline-block self-end text-[10px] font-mono font-bold border border-[var(--kairo-border-subtle)] px-1 rounded-[2px] opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-[var(--kairo-primary)] hover:text-[var(--kairo-primary-fg)] cursor-pointer transition-opacity duration-150"
+                      title={`Add task on ${dateStr}`}
+                      aria-label={`Add task on ${dateStr}`}
+                    >
+                      +
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Mobile Tapped Day Agenda List (< 768px) */}
+          {(() => {
+            const selectedDateStr = format(selectedDayObj, 'yyyy-MM-dd');
+            const selectedDayItems = getItemsForDate(selectedDateStr);
+            return (
+              <div className="md:hidden border border-[var(--kairo-border-strong)] bg-[var(--kairo-elevated)] rounded-[var(--kairo-radius)] p-3 space-y-2.5">
+                <div className="flex items-center justify-between gap-2 pb-2 border-b border-[var(--kairo-border-subtle)]">
+                  <div className="min-w-0">
+                    <div className="font-pixel text-[11px] font-bold text-[var(--kairo-fg)] truncate">
+                      {format(selectedDayObj, 'EEE, MMM d, yyyy').toUpperCase()}
+                    </div>
+                    <div className="text-[11px] text-[var(--kairo-muted)]">
+                      {selectedDayItems.length}{' '}
+                      {selectedDayItems.length === 1 ? 'scheduled item' : 'scheduled items'}
+                    </div>
+                  </div>
+                  <RetroButton
+                    variant="accent"
+                    size="sm"
+                    onClick={() => onQuickAddTaskOnDate(selectedDateStr)}
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add</span>
+                  </RetroButton>
+                </div>
+
+                {selectedDayItems.length === 0 ? (
+                  <div className="text-xs text-[var(--kairo-muted)] py-3 text-center">
+                    Nothing scheduled for this day.
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {selectedDayItems.map((item, idx) => {
                       if (item.isClass) {
                         return (
                           <button
-                            key={item.id || i}
+                            key={item.id || idx}
                             type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
+                            onClick={() => {
                               sound.playClick();
                               onOpenClassroomTopic?.(item);
                             }}
                             style={{ backgroundColor: 'var(--kairo-class-bg)' }}
-                            className={`w-full text-left text-[10px] truncate px-1 py-0.5 border border-[var(--kairo-primary)] rounded-[2px] font-mono leading-tight cursor-pointer transition-colors duration-150 hover:bg-[var(--kairo-primary)] hover:text-[var(--kairo-primary-fg)] ${
-                              item.is_learned
-                                ? 'line-through opacity-65 text-[var(--kairo-muted)]'
-                                : 'text-[var(--kairo-fg)] font-semibold'
-                            }`}
-                            title={`[CLASS] ${item.subject}: ${item.topic} (Click to open Classroom)`}
+                            className="w-full min-h-[44px] text-left p-2.5 border border-[var(--kairo-primary)] rounded-[var(--kairo-radius)] flex items-center justify-between gap-2 cursor-pointer"
                           >
-                            <span className="bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)] px-1 mr-1 text-[8px] font-bold rounded-[1px]">
-                              [CLASS]
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5 text-[10px]">
+                                <span className="bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)] px-1.5 py-0.5 rounded-[2px] font-bold">
+                                  [CLASS]
+                                </span>
+                                <span className="text-[var(--kairo-muted)] truncate">{item.subject}</span>
+                              </div>
+                              <div className="text-xs font-semibold text-[var(--kairo-fg)] mt-1 break-words">
+                                {item.topic}
+                              </div>
+                            </div>
+                            <span className="text-[11px] font-bold text-[var(--kairo-primary)] shrink-0">
+                              Open →
                             </span>
-                            <span>{item.topic}</span>
                           </button>
                         );
                       }
 
-                      const isHighPriority = (item.priority || '').toUpperCase() === 'HIGH';
-
                       if (item.isGCal) {
                         return (
                           <div
-                            key={i}
+                            key={idx}
                             style={{ backgroundColor: 'var(--kairo-gcal-bg)' }}
-                            className="text-[10px] truncate px-1 py-0.5 border border-dashed border-[var(--kairo-primary)] rounded-[2px] font-mono leading-tight text-[var(--kairo-fg)]"
-                            title={`[G-Cal] ${item.title}`}
+                            className="p-2.5 border border-dashed border-[var(--kairo-primary)] rounded-[var(--kairo-radius)] text-xs"
                           >
-                            [G] {item.title}
+                            <div className="text-[10px] text-[var(--kairo-primary)] font-bold">
+                              [G] {item.startTime || 'All Day'}
+                            </div>
+                            <div className="font-semibold text-[var(--kairo-fg)] mt-0.5">
+                              {item.title}
+                            </div>
                           </div>
                         );
                       }
 
+                      const isHigh = (item.priority || '').toUpperCase() === 'HIGH';
                       return (
                         <div
-                          key={item.id || i}
-                          className={`text-[10px] truncate px-1 py-0.5 border rounded-[2px] font-mono leading-tight ${
+                          key={item.id || idx}
+                          className={`p-2.5 border rounded-[var(--kairo-radius)] flex items-center justify-between gap-2 ${
                             item.completed
-                              ? 'line-through text-[var(--kairo-muted)] bg-[var(--kairo-surface)] border-[var(--kairo-border-subtle)] opacity-60'
-                              : isHighPriority
-                                ? 'border-[var(--kairo-border-strong)] bg-[var(--kairo-accent)] text-[var(--kairo-accent-fg)] font-bold'
-                                : 'border-[var(--kairo-border-subtle)] bg-[var(--kairo-surface)] text-[var(--kairo-fg)]'
+                              ? 'opacity-60 line-through bg-[var(--kairo-surface)] border-[var(--kairo-border-subtle)]'
+                              : isHigh
+                                ? 'bg-[var(--kairo-surface)] border-[var(--kairo-border-strong)] border-l-4 border-l-[var(--kairo-accent)]'
+                                : 'bg-[var(--kairo-surface)] border-[var(--kairo-border-subtle)]'
                           }`}
-                          title={item.title}
                         >
-                          {isHighPriority ? `! ${item.title}` : `• ${item.title}`}
+                          <div className="min-w-0 flex-1">
+                            <div className="text-[10px] text-[var(--kairo-muted)] font-semibold">
+                              {item.time || 'All Day'} · {item.priority || 'MEDIUM'}
+                            </div>
+                            <div className="text-xs font-semibold text-[var(--kairo-fg)] mt-0.5 break-words">
+                              {item.title}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => onToggleTask(item)}
+                              className="min-h-[40px] px-2.5 border border-[var(--kairo-border-subtle)] bg-[var(--kairo-elevated)] rounded-[var(--kairo-radius)] text-[11px] font-semibold cursor-pointer"
+                            >
+                              {item.completed ? 'Undo' : 'Done'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onEditTask(item)}
+                              className="min-h-[40px] px-2.5 border border-[var(--kairo-border-subtle)] bg-[var(--kairo-elevated)] rounded-[var(--kairo-radius)] text-[11px] cursor-pointer"
+                            >
+                              Edit
+                            </button>
+                          </div>
                         </div>
                       );
                     })}
-
-                    {items.length > 2 && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          sound.playClick();
-                          setOverflowModalDate(dateStr);
-                        }}
-                        className="text-[10px] font-mono font-bold text-[var(--kairo-primary)] hover:underline pl-0.5 cursor-pointer block text-left"
-                        title={`View all ${items.length} events on ${dateStr}`}
-                      >
-                        +{items.length - 2} more
-                      </button>
-                    )}
                   </div>
-
-                  {/* Quick Add Task button */}
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      sound.playClick();
-                      onQuickAddTaskOnDate(dateStr);
-                    }}
-                    className="self-end text-[10px] font-mono font-bold border border-[var(--kairo-border-subtle)] px-1 rounded-[2px] opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-[var(--kairo-primary)] hover:text-[var(--kairo-primary-fg)] cursor-pointer transition-opacity duration-150"
-                    title={`Add task on ${dateStr}`}
-                    aria-label={`Add task on ${dateStr}`}
-                  >
-                    +
-                  </button>
-                </div>
-              );
-            })}
-          </div>
+                )}
+              </div>
+            );
+          })()}
         </div>
       )}
 
@@ -669,7 +813,7 @@ export default function CalendarDesk({
                       <button
                         type="button"
                         onClick={() => onQuickAddTaskOnDate(dateStr, hourStr)}
-                        className="opacity-0 group-hover:opacity-100 focus:opacity-100 text-[11px] font-mono text-[var(--kairo-muted)] hover:text-[var(--kairo-fg)] border border-dashed border-[var(--kairo-border-subtle)] px-2 py-1 w-full text-left rounded-[var(--kairo-radius)] cursor-pointer transition-opacity duration-150"
+                        className="min-h-[40px] md:min-h-0 opacity-75 md:opacity-0 md:group-hover:opacity-100 focus:opacity-100 text-[11px] font-mono text-[var(--kairo-muted)] hover:text-[var(--kairo-fg)] border border-dashed border-[var(--kairo-border-subtle)] px-2 py-1 w-full text-left rounded-[var(--kairo-radius)] cursor-pointer transition-opacity duration-150"
                       >
                         + Schedule at {hourStr}
                       </button>

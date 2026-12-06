@@ -111,6 +111,7 @@ export default function App() {
     } catch {}
     return 35;
   });
+  const [mobileWorkspacePane, setMobileWorkspacePane] = useState('tasks');
   const splitContainerRef = useRef(null);
   const isResizingRef = useRef(false);
 
@@ -465,8 +466,8 @@ export default function App() {
           </div>
         )}
 
-        {/* Workspace Header: Heading left, exactly 3 controls right */}
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 border-2 border-[var(--kairo-border-strong)] bg-[var(--kairo-surface)] rounded-[var(--kairo-radius)] px-4 py-3 shadow-[var(--kairo-shadow)]">
+        {/* Workspace Header: Heading left, exactly 3 controls right (two compact rows on <768px) */}
+        <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2.5 md:gap-3 border-2 border-[var(--kairo-border-strong)] bg-[var(--kairo-surface)] rounded-[var(--kairo-radius)] px-3.5 py-2.5 md:px-4 md:py-3 shadow-[var(--kairo-shadow)]">
           {/* Left: Contextual Page Title & Description */}
           <div className="min-w-0">
             <div className="flex items-center gap-2">
@@ -483,9 +484,9 @@ export default function App() {
           </div>
 
           {/* Right: Exactly 3 Main Controls -> [ Workspace ▾ ] [ + New Task ] [ >_ KAIRO AI ] */}
-          <div className="flex flex-wrap items-center justify-start sm:justify-end gap-2.5 shrink-0">
+          <div className="grid grid-cols-3 gap-1.5 w-full md:w-auto md:flex md:flex-wrap md:items-center md:justify-end md:gap-2.5 shrink-0">
             {/* Control 1: Compact View Selector Dropdown */}
-            <div ref={viewSelectorRef} className="relative">
+            <div ref={viewSelectorRef} className="relative min-w-0">
               <button
                 type="button"
                 onClick={() => {
@@ -495,14 +496,14 @@ export default function App() {
                 aria-expanded={isViewSelectorOpen}
                 aria-haspopup="menu"
                 aria-label="Switch workstation view"
-                className={`h-8 px-3 border-[1.5px] border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] font-mono text-xs font-semibold shadow-[var(--kairo-shadow-sm)] flex items-center gap-1.5 cursor-pointer transition-colors duration-150 ${
+                className={`w-full md:w-auto min-h-[40px] md:min-h-0 h-8 px-2 md:px-3 border-[1.5px] border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] font-mono text-[11px] md:text-xs font-semibold shadow-[var(--kairo-shadow-sm)] flex items-center justify-center gap-1 md:gap-1.5 cursor-pointer transition-colors duration-150 ${
                   isViewSelectorOpen
                     ? 'bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)]'
                     : 'bg-[var(--kairo-elevated)] text-[var(--kairo-fg)] hover:bg-[var(--kairo-primary)] hover:text-[var(--kairo-primary-fg)]'
                 }`}
               >
                 <ActiveViewIcon className="w-3.5 h-3.5 shrink-0" />
-                <span>{activeViewMeta.label}</span>
+                <span className="truncate">{activeViewMeta.label}</span>
                 <ChevronDown className="w-3.5 h-3.5 opacity-75 shrink-0" />
               </button>
 
@@ -510,7 +511,7 @@ export default function App() {
                 <div
                   role="menu"
                   aria-label="Workstation views"
-                  className="absolute left-0 sm:left-auto sm:right-0 top-full mt-1.5 w-64 max-w-[calc(100vw-24px)] bg-[var(--kairo-elevated)] border border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] shadow-[var(--kairo-shadow)] z-50 py-1.5 text-xs font-mono text-[var(--kairo-fg)]"
+                  className="absolute left-0 md:left-auto md:right-0 top-full mt-1.5 w-64 max-w-[calc(100vw-24px)] bg-[var(--kairo-elevated)] border border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] shadow-[var(--kairo-shadow)] z-50 py-1.5 text-xs font-mono text-[var(--kairo-fg)]"
                 >
                   {WORKSPACE_VIEWS.map((view) => {
                     const ViewIcon = view.icon;
@@ -525,7 +526,7 @@ export default function App() {
                           handleSelectTab(view.id);
                           setActiveMenu(null);
                         }}
-                        className={`w-full text-left px-3 py-2 flex items-center justify-between gap-2 cursor-pointer transition-colors duration-150 ${
+                        className={`w-full min-h-[40px] md:min-h-0 text-left px-3 py-2 flex items-center justify-between gap-2 cursor-pointer transition-colors duration-150 ${
                           isActive
                             ? 'bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)]'
                             : 'hover:bg-[var(--kairo-surface)]'
@@ -553,8 +554,13 @@ export default function App() {
             </div>
 
             {/* Control 2: Orange New Task Primary CTA */}
-            <RetroButton variant="accent" size="sm" onClick={handleOpenNewTask}>
-              <Plus className="w-3.5 h-3.5" />
+            <RetroButton
+              variant="accent"
+              size="sm"
+              onClick={handleOpenNewTask}
+              className="w-full md:w-auto px-1.5 md:px-2.5 text-[11px] md:text-xs whitespace-nowrap"
+            >
+              <Plus className="w-3.5 h-3.5 shrink-0" />
               <span>New Task</span>
             </RetroButton>
 
@@ -566,11 +572,11 @@ export default function App() {
                 setActiveMenu(null);
                 setIsChatOpen((prev) => !prev);
               }}
-              className="h-8 px-3 border-[1.5px] border-[var(--kairo-border-strong)] bg-[var(--kairo-term-bg)] text-[var(--kairo-term-fg)] hover:border-[var(--kairo-accent)] rounded-[var(--kairo-radius)] shadow-[var(--kairo-shadow-sm)] font-mono text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors duration-150 shrink-0"
+              className="w-full md:w-auto min-h-[40px] md:min-h-0 h-8 px-1.5 md:px-3 border-[1.5px] border-[var(--kairo-border-strong)] bg-[var(--kairo-term-bg)] text-[var(--kairo-term-fg)] hover:border-[var(--kairo-accent)] rounded-[var(--kairo-radius)] shadow-[var(--kairo-shadow-sm)] font-mono text-[11px] md:text-xs font-bold flex items-center justify-center gap-1 md:gap-1.5 cursor-pointer transition-colors duration-150 shrink-0 whitespace-nowrap"
               title="Open KAIRO AI Dual-Engine Terminal"
             >
               <Terminal
-                className={`w-3.5 h-3.5 ${
+                className={`w-3.5 h-3.5 shrink-0 ${
                   theme === 'classic-mono' ? 'text-white' : 'text-[var(--kairo-accent)]'
                 }`}
               />
@@ -581,15 +587,61 @@ export default function App() {
 
         {/* Active View Content */}
         {activeDeskTab === 'workspace' && (
-          <div
-            ref={splitContainerRef}
-            className="flex flex-col lg:flex-row items-start gap-[var(--kairo-panel-gap)] lg:gap-0 min-w-0"
-          >
-            {/* Left Panel: Task Desk (Initial 35%) */}
+          <div className="space-y-3 min-w-0">
+            {/* Mobile-only Segmented Pane Switcher (< 768px) */}
             <div
-              className="w-full lg:w-auto lg:basis-[var(--kairo-split)] lg:shrink-0 min-w-0"
-              style={{ '--kairo-split': `${splitRatio}%` }}
+              role="tablist"
+              aria-label="Workspace mobile pane switcher"
+              className="md:hidden grid grid-cols-2 border-2 border-[var(--kairo-border-strong)] bg-[var(--kairo-elevated)] rounded-[var(--kairo-radius)] shadow-[var(--kairo-shadow-sm)] overflow-hidden"
             >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mobileWorkspacePane === 'tasks'}
+                onClick={() => {
+                  sound.playClick();
+                  setMobileWorkspacePane('tasks');
+                }}
+                className={`min-h-[42px] px-3 py-2 font-pixel text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors duration-150 border-r border-[var(--kairo-border-strong)] ${
+                  mobileWorkspacePane === 'tasks'
+                    ? 'bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)]'
+                    : 'text-[var(--kairo-fg)] hover:bg-[var(--kairo-surface)]'
+                }`}
+              >
+                <span>TASKS</span>
+                <span className="font-mono text-[10px] opacity-85">
+                  ({tasks.filter((t) => !t.completed).length})
+                </span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mobileWorkspacePane === 'calendar'}
+                onClick={() => {
+                  sound.playClick();
+                  setMobileWorkspacePane('calendar');
+                }}
+                className={`min-h-[42px] px-3 py-2 font-pixel text-[11px] font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors duration-150 ${
+                  mobileWorkspacePane === 'calendar'
+                    ? 'bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)]'
+                    : 'text-[var(--kairo-fg)] hover:bg-[var(--kairo-surface)]'
+                }`}
+              >
+                <span>CALENDAR</span>
+              </button>
+            </div>
+
+            <div
+              ref={splitContainerRef}
+              className="flex flex-col lg:flex-row items-start gap-[var(--kairo-panel-gap)] lg:gap-0 min-w-0"
+            >
+              {/* Left Panel: Task Desk (Initial 35%) */}
+              <div
+                className={`${
+                  mobileWorkspacePane === 'tasks' ? 'block' : 'hidden md:block'
+                } w-full lg:w-auto lg:basis-[var(--kairo-split)] lg:shrink-0 min-w-0`}
+                style={{ '--kairo-split': `${splitRatio}%` }}
+              >
               <div className="lg:pr-1">
                 <RetroWindow
                   title="TASK DESK"
@@ -631,7 +683,11 @@ export default function App() {
             </div>
 
             {/* Right Panel: Calendar Desk (Initial 65%) */}
-            <div className="w-full lg:flex-1 min-w-0">
+            <div
+              className={`${
+                mobileWorkspacePane === 'calendar' ? 'block' : 'hidden md:block'
+              } w-full lg:flex-1 min-w-0`}
+            >
               <div className="lg:pl-1">
                 <RetroWindow
                   title="CALENDAR DESK"
@@ -667,6 +723,7 @@ export default function App() {
                 </RetroWindow>
               </div>
             </div>
+          </div>
           </div>
         )}
 
