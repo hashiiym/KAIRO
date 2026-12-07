@@ -21,8 +21,11 @@ export default function TaskModal({
   const [tag, setTag] = useState('WORK');
   const [notes, setNotes] = useState('');
   const [reminder, setReminder] = useState('15m');
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
 
   useEffect(() => {
+    setSaveError('');
     if (task) {
       setTitle(task.title || '');
       setDate(task.date || '');
@@ -42,29 +45,36 @@ export default function TaskModal({
     }
   }, [task, defaultDate, defaultTime, isOpen]);
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!title.trim()) return;
-
-    sound.playAdd();
-    onSave({
-      title: title.trim(),
-      date,
-      time,
-      priority,
-      tag,
-      notes: notes.trim(),
-      reminder,
-    });
-    onClose();
+    if (!title.trim() || saving) return;
+    setSaving(true);
+    setSaveError('');
+    try {
+      await onSave({
+        title: title.trim(),
+        date,
+        time,
+        priority,
+        tag,
+        notes: notes.trim(),
+        reminder,
+      });
+      sound.playAdd();
+      onClose();
+    } catch (error) {
+      setSaveError(error.message || 'Unable to save task. Please retry.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} maxWidth="max-w-lg" fullScreenMobile>
+    <Modal isOpen={isOpen} onClose={saving ? () => {} : onClose} maxWidth="max-w-lg" fullScreenMobile>
       <RetroWindow
         title={task ? 'EDIT TASK' : 'NEW TASK'}
         subtitle="TASK RECORD"
-        onClose={onClose}
+        onClose={saving ? () => {} : onClose}
         icon="📝"
         className="h-full md:h-auto rounded-none md:rounded-[var(--kairo-radius)] border-0 md:border-2"
       >
@@ -164,12 +174,13 @@ export default function TaskModal({
             />
           </div>
 
+          {saveError && <p role="alert" className="text-sm text-[var(--kairo-fg)] border border-[var(--kairo-border-strong)] p-2">{saveError}</p>}
           <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--kairo-border-subtle)]">
-            <RetroButton type="button" variant="secondary" size="sm" onClick={onClose}>
+            <RetroButton type="button" variant="secondary" size="sm" disabled={saving} onClick={onClose}>
               Cancel
             </RetroButton>
-            <RetroButton type="submit" variant="accent" size="sm">
-              {task ? 'Save Changes' : 'Create Task'}
+            <RetroButton type="submit" variant="accent" size="sm" disabled={saving}>
+              {saving ? 'Saving…' : task ? 'Save Changes' : 'Create Task'}
             </RetroButton>
           </div>
         </form>
