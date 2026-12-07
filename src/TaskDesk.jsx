@@ -73,7 +73,6 @@ export default function TaskDesk({
 
   const [viewFilter, setViewFilter] = useState('all'); // 'all' | 'today' | 'upcoming' | 'overdue'
   const [showCompleted, setShowCompleted] = useState(false); // Collapsed by default
-  const [authUser, setAuthUser] = useState(null);
   const [csvStatusMessage, setCsvStatusMessage] = useState('');
   const fileInputRef = useRef(null);
 
@@ -83,64 +82,7 @@ export default function TaskDesk({
     return Array.from(new Set([...presetTags, ...customTags]));
   }, [tasks]);
 
-  const fetchTasks = async (userId) => {
-    if (!supabase) return;
-    try {
-      let uid = userId || authUser?.id;
-      if (!uid) {
-        const {
-          data: { session },
-        } = await supabase.auth.getSession();
-        uid = session?.user?.id;
-      }
-
-      let query = supabase.from('tasks').select('*');
-      if (uid) {
-        query = query.eq('user_id', uid);
-      }
-
-      const { data, error } = await query.order('createdAt', { ascending: false });
-      if (error) {
-        console.error('Supabase fetch tasks error:', error);
-        return;
-      }
-
-      const mappedTasks = (data || []).map((item) => ({
-        ...item,
-        title: item.title,
-        tag: normalizeTag(item.tag),
-      }));
-
-      setTasks(mappedTasks);
-      storage.saveTasks(mappedTasks);
-    } catch (err) {
-      console.error('Failed to fetch tasks from Supabase:', err);
-    }
-  };
-
-  useEffect(() => {
-    fetchTasks();
-    if (!supabase) return;
-
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      const currentUser = session?.user || null;
-      setAuthUser(currentUser);
-      if (currentUser?.id) fetchTasks(currentUser.id);
-    });
-
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      const currentUser = session?.user || null;
-      setAuthUser(currentUser);
-      if (currentUser?.id) fetchTasks(currentUser.id);
-    });
-
-    return () => {
-      subscription?.unsubscribe();
-    };
-  }, []);
-
+  // Task state comes from the shared storage manager via App props.
   const handleTriggerCsvInput = () => {
     sound.playClick();
     if (fileInputRef.current) {
@@ -155,13 +97,8 @@ export default function TaskDesk({
 
     importTasksCsvFile(file, {
       fallbackTag: selectedTag,
-      onComplete: async (newTasks, combined) => {
-        if (supabase && authUser?.id) {
-          await fetchTasks(authUser.id);
-        } else {
-          setTasks(combined);
-          onImportTasks?.(newTasks);
-        }
+      onComplete: (newTasks, combined) => {
+        setTasks(combined);
         setCsvStatusMessage(`Imported ${newTasks.length} tasks (${newTasks[0].tag}).`);
         setTimeout(() => setCsvStatusMessage(''), 5000);
       },
@@ -239,15 +176,7 @@ export default function TaskDesk({
       sound.playClick();
     }
 
-    if (supabase) {
-      try {
-        await supabase.from('tasks').update({ completed: nextCompleted }).eq('id', task.id);
-      } catch (err) {
-        console.error('Supabase update failed:', err);
-      }
-    }
-
-    onUpdateTask?.(task.id, { completed: nextCompleted });
+    await onUpdateTask?.(task.id, { completed: nextCompleted });
   };
 
   const handleDelete = async (id, e) => {
