@@ -23,16 +23,6 @@ export function importTasksCsvFile(file, { fallbackTag = '#WORK', onComplete, on
         return;
       }
 
-      let userId = null;
-      if (supabase) {
-        try {
-          const {
-            data: { session },
-          } = await supabase.auth.getSession();
-          userId = session?.user?.id || null;
-        } catch {}
-      }
-
       const todayStr = new Date().toISOString().split('T')[0];
       const newTasks = [];
 
@@ -111,7 +101,6 @@ export function importTasksCsvFile(file, { fallbackTag = '#WORK', onComplete, on
           time: formattedTime,
           priority: formattedPriority,
           completed: false,
-          user_id: userId || null,
           notes: 'Imported from CSV',
           reminder: '15m',
           createdAt: Date.now() + index,
@@ -123,27 +112,12 @@ export function importTasksCsvFile(file, { fallbackTag = '#WORK', onComplete, on
         return;
       }
 
+      const saved = await storage.addTasks(newTasks);
       sound.playAdd();
-
-      if (supabase && userId) {
-        try {
-          const { error } = await supabase.from('tasks').insert(newTasks);
-          if (error) console.error('Supabase CSV insert error:', error);
-        } catch (err) {
-          console.error('Supabase CSV insert failed:', err);
-        }
-      }
-
-      const existing = storage.getTasks() || [];
-      const existingIds = new Set(existing.map((t) => t.id));
-      const uniqueNew = newTasks.filter((t) => !existingIds.has(t.id));
-      const combined = [...uniqueNew, ...existing];
-      storage.saveTasks(combined);
-
-      onComplete?.(newTasks, combined);
+      onComplete?.(saved, storage.getTasks());
     } catch (err) {
       console.error('CSV parse error:', err);
-      onError?.('Error parsing CSV file format.');
+      onError?.(err.message || 'Unable to import tasks.');
     }
   };
 
