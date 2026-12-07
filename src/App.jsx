@@ -333,7 +333,14 @@ export default function App() {
     setNotificationPermission(result);
   };
 
-  const handleUpdateTask = (id, updates) => storage.updateTask(id, updates);
+  const handleUpdateTask = async (id, updates) => {
+    try {
+      return await storage.updateTask(id, updates);
+    } catch (error) {
+      window.alert(error.message || 'Unable to save task changes.');
+      return false;
+    }
+  };
   const handleDeleteTask = (id) => storage.deleteTask(id);
   const handleClearCompleted = () => storage.clearCompleted();
   const handleImportTasks = (newTasks) => storage.addTasks(newTasks);
@@ -357,12 +364,9 @@ export default function App() {
     setIsTaskModalOpen(true);
   };
 
-  const handleSaveModalTask = (taskData) => {
-    if (editingTask) {
-      storage.updateTask(editingTask.id, taskData);
-    } else {
-      storage.addTask(taskData);
-    }
+  const handleSaveModalTask = async (taskData) => {
+    if (editingTask) return await storage.updateTask(editingTask.id, taskData);
+    return await storage.addTask(taskData);
   };
 
   // Shared File Menu Data Handlers (reusing utils/taskActions.js)
