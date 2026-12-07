@@ -513,14 +513,6 @@ export default function ChatDesk({ isOpen, onClose, setTasks }) {
         const payload = data.payload || {};
         const taskTitle = payload.title || 'Untitled Task';
 
-        let activeUserId = null;
-        if (supabase) {
-          try {
-            const { data: sessionData } = await supabase.auth.getSession();
-            activeUserId = sessionData?.session?.user?.id || null;
-          } catch {}
-        }
-
         const newTaskRecord = {
           id: 'task-' + Date.now() + '-' + Math.random().toString(36).substr(2, 4),
           title: taskTitle,
@@ -532,23 +524,9 @@ export default function ChatDesk({ isOpen, onClose, setTasks }) {
           reminder: payload.reminder || '15m',
           completed: false,
           createdAt: Date.now(),
-          user_id: activeUserId,
         };
 
-        if (supabase && activeUserId) {
-          const { error: insertError } = await supabase.from('tasks').insert([newTaskRecord]);
-          if (insertError) console.error('Supabase task insert error:', insertError);
-        }
-
-        storage.addTask(newTaskRecord);
-
-        if (typeof setTasks === 'function') {
-          setTasks((prev) => {
-            const list = Array.isArray(prev) ? prev : [];
-            const filtered = list.filter((t) => t.id !== newTaskRecord.id);
-            return [newTaskRecord, ...filtered];
-          });
-        }
+        await storage.addTask(newTaskRecord);
 
         setMessages((prev) => [
           ...prev,
