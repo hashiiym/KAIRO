@@ -106,6 +106,7 @@ export class StorageManager {
     this.listeners = new Set();
     this.supabase = supabase;
     this.currentUserId = null;
+    this.taskRevision = 0;
     this.initSupabase();
 
     if (syncChannel) {
@@ -149,7 +150,9 @@ export class StorageManager {
       this.supabase.auth.onAuthStateChange((event, session) => {
         this.currentUserId = session?.user?.id || null;
         if (this.currentUserId) {
-          this.fetchFromSupabase(this.currentUserId);
+          const userId = this.currentUserId;
+          // Run queries outside Supabase's auth callback.
+          setTimeout(() => this.fetchFromSupabase(userId), 0);
         }
       });
 
@@ -189,7 +192,8 @@ export class StorageManager {
   }
 
   async fetchFromSupabase(userId) {
-    if (!this.supabase) return null;
+    if (!this.supabase || !userId || userId !== this.currentUserId) return null;
+    const revision = this.taskRevision;
     try {
       let query = this.supabase
         .from('tasks')
@@ -207,6 +211,8 @@ export class StorageManager {
         ...t,
         tag: normalizeTag(t.tag),
       }));
+      // Ignore responses that started before a local mutation or account switch.
+      if (revision !== this.taskRevision || userId !== this.currentUserId) return null;
       // Overwrite localStorage cache cleanly with Supabase array rather than merging
       localStorage.setItem(STORAGE_KEY, JSON.stringify(taskList));
       this.notifyListeners(taskList, true);
@@ -258,55 +264,80 @@ export class StorageManager {
     }
   }
 
-  addTask(task) {
-    const current = this.getTasks();
-    const newTask = {
-      ...task,
-      id: task.id || ('task-' + Date.now() + '-' + Math.random().toString(36).substr(2, 4)),
-      tag: normalizeTag(task.tag),
-      createdAt: task.createdAt || Date.now(),
-      completed: Boolean(task.completed),
-    };
-    const filtered = current.filter(t => t.id !== newTask.id);
-    const updated = [newTask, ...filtered];
-    this.saveTasks(updated);
-    return newTask;
+  async getTaskWriteUser() {
+    if (!this.supabase) return null;
+    const { data: { session }, error } = await this.supabase.auth.getSession();
+    if (error) throw new Error('Unable to check your sign-in session: ' + error.message);
+    const userId = session?.user?.id || null;
+    if (!userId && this.currentUserId) {
+      throw new Error('Your session expired. Sign in again before saving.');
+    }
+    if (userId) this.currentUserId = userId;
+    return userId;
   }
 
-  // Batch append tasks (e.g. from CSV import) with clean deduplication
-  addTasks(newTasksArray) {
+  async addTask(task) {
+    const [saved] = await this.addTasks([task]);
+    return saved;
+  }
+
+  // One database-backed creation path for manual tasks, AI and CSV imports.
+  async addTasks(newTasksArray) {
     if (!Array.isArray(newTasksArray) || newTasksArray.length === 0) return [];
-    const current = this.getTasks();
+    const userId = await this.getTaskWriteUser();
     const formatted = newTasksArray.map((t, idx) => ({
-      ...t,
-      id: t.id || ('task-' + Date.now() + '-' + idx + '-' + Math.random().toString(36).substr(2, 4)),
-      createdAt: t.createdAt || (Date.now() + idx),
-      completed: Boolean(t.completed),
+      id: t.id || (typeof crypto !== 'undefined' && crypto.randomUUID
+        ? crypto.randomUUID()
+        : 'task-' + Date.now() + '-' + idx + '-' + Math.random().toString(36).slice(2)),
+      user_id: userId,
+      title: t.title,
+      date: t.date,
+      time: t.time || '10:00',
+      priority: t.priority || 'MEDIUM',
       tag: normalizeTag(t.tag),
-      reminder: t.reminder || '15m',
       notes: t.notes || '',
+      reminder: t.reminder || '15m',
+      completed: Boolean(t.completed),
+      createdAt: t.createdAt || (Date.now() + idx),
     }));
-    // Clean deduplication by id so tasks are never doubled
-    const newIds = new Set(formatted.map(t => t.id));
-    const filteredCurrent = current.filter(t => !newIds.has(t.id));
-    const updated = [...formatted, ...filteredCurrent];
-    this.saveTasks(updated);
-    return formatted;
+
+    let saved = formatted;
+    this.taskRevision++;
+    if (this.supabase && userId) {
+      const { data, error } = await this.supabase.from('tasks').insert(formatted).select('*');
+      if (error) throw new Error('Task save failed: ' + error.message);
+      if (!Array.isArray(data) || data.length !== formatted.length) {
+        throw new Error('Could not verify all saved tasks. Check your account before retrying.');
+      }
+      saved = data.map(t => ({ ...t, tag: normalizeTag(t.tag) }));
+      if (this.currentUserId !== userId) {
+        throw new Error('Tasks were saved, but your active account changed. Sign in again to see them.');
+      }
+    }
+    this.taskRevision++;
+    const ids = new Set(saved.map(t => t.id));
+    const current = this.getTasks().filter(t => (t.user_id || null) === userId);
+    this.saveTasks([...saved, ...current.filter(t => !ids.has(t.id))]);
+    return saved;
   }
 
   async updateTask(id, updates) {
-    const current = this.getTasks();
-    const updated = current.map(t => t.id === id ? { ...t, ...updates } : t);
-    this.saveTasks(updated);
-
-    if (this.supabase) {
-      try {
-        await this.supabase.from('tasks').update(updates).eq('id', id);
-      } catch (err) {
-        console.warn('Supabase update error:', err);
-      }
+    const userId = await this.getTaskWriteUser();
+    const patch = { ...updates };
+    if ('tag' in patch) patch.tag = normalizeTag(patch.tag);
+    this.taskRevision++;
+    let saved = null;
+    if (this.supabase && userId) {
+      const { data, error } = await this.supabase.from('tasks')
+        .update(patch).eq('id', id).eq('user_id', userId).select('*').single();
+      if (error) throw new Error('Task update failed: ' + error.message);
+      saved = { ...data, tag: normalizeTag(data.tag) };
+      if (this.currentUserId !== userId) throw new Error('Your active account changed.');
     }
-
+    this.taskRevision++;
+    const updated = this.getTasks().map(t => t.id === id ? (saved || { ...t, ...patch }) : t);
+    if (saved && !updated.some(t => t.id === id)) updated.unshift(saved);
+    this.saveTasks(updated);
     return updated.find(t => t.id === id);
   }
 
