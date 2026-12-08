@@ -258,6 +258,11 @@ VITE_GOOGLE_API_KEY=your-restricted-browser-api-key
 GEMINI_API_KEY=your-gemini-key
 GROQ_API_KEY=your-groq-key
 YOUTUBE_API_KEY=your-youtube-data-api-key
+
+# Optional Spotify Mini-Player (OAuth 2.0 PKCE — live controls disabled by default)
+VITE_SPOTIFY_CLIENT_ID=your-spotify-client-id
+VITE_SPOTIFY_REDIRECT_URI=http://127.0.0.1:5173/spotify-callback
+VITE_SPOTIFY_POLICY_CONFIRMED=false
 ```
 
 The `VITE_` names above come from the repository's V1 `.env.example`; the three server variables are from the V2 specification. Confirm that the current branch uses these names. Never expose server secrets or a Supabase service-role key to the frontend, commit a populated `.env`, or paste credentials into issue reports.
@@ -450,6 +455,21 @@ Mark a check only after observing the real result, not merely a rendered UI or a
 | Google Calendar appears disconnected | Check Calendar authorization, API enablement, scopes and redirect/origin configuration. |
 | AI reports rate limit or access error | Verify keys, model access, usage limits and the other provider's configuration. |
 | Blank or broken UI after updates | Check browser console, installed dependencies and the frontend build output. |
+| Spotify shows `Live Controls Disabled (Prototype)` | Expected by default until Spotify Developer Policy compatibility with YouTube Classroom is confirmed (`VITE_SPOTIFY_POLICY_CONFIRMED=true`). Use the **Open Spotify** launcher. |
+| Spotify shows `Open Spotify and start playing a song.` (`404`) | No active Spotify Connect device is running. Start playback inside an official Spotify app on desktop, web, or mobile first. |
+| Spotify `403` / Premium error | Remote Web API playback controls (`/me/player/*`) require an active **Spotify Premium** subscription and, in Spotify Development Mode, an allowlisted test user in the Spotify Developer Dashboard. |
+| Spotify `429` rate limit | Polling pauses automatically for the `Retry-After` window before resuming. |
+
+### Optional Spotify Mini-Player (V2.1)
+
+KAIRO includes a floating, draggable retro `MUSIC` utility accessible via **View → Music**.
+
+- **Policy Gate (Default Disabled / Prototype Mode):** Because Spotify's Developer Policy prohibits creating a service integrated with streams or content from another service (such as KAIRO's embedded YouTube Classroom) and restricts commercial/multi-user Streaming SDAs without prior approval, live Spotify Web API playback controls are **disabled by default** (`VITE_SPOTIFY_POLICY_CONFIRMED=false`). Out of the box, the widget opens as a clearly labelled draggable UI prototype with an external **Open Spotify** launcher.
+- **OAuth 2.0 PKCE Setup (when policy-permitted):**
+  1. Create an app in the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard) and register your callback URI (for local dev: `http://127.0.0.1:5173/spotify-callback`; for Vercel: `https://<your-domain>/spotify-callback`).
+  2. Set `VITE_SPOTIFY_CLIENT_ID`, `VITE_SPOTIFY_REDIRECT_URI`, and (only after confirming Spotify Developer Policy compliance for your deployment) `VITE_SPOTIFY_POLICY_CONFIRMED=true`. Never expose any Spotify client secret in frontend code.
+  3. Only three scopes are requested: `user-read-playback-state`, `user-read-currently-playing`, `user-modify-playback-state`.
+- **Development-Mode Limitations:** Apps in Spotify Development Mode require **Spotify Premium** for playback commands and are limited to explicitly allowlisted dashboard users until approved for Extended Quota Mode. Separation of playback devices does not exempt an app from Spotify Developer Policy restrictions.
 
 ### Project status / roadmap
 

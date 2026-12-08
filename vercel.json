@@ -1,0 +1,8 @@
+{
+  "rewrites": [
+    {
+      "source": "/spotify-callback",
+      "destination": "/index.html"
+    }
+  ]
+}

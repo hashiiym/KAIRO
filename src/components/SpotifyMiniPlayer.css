@@ -1,0 +1,81 @@
+/* KAIRO V2.1 — Floating Retro Spotify Mini-Player */
+
+.kairo-spotify-window {
+  width: 300px;
+  max-width: calc(100vw - 24px);
+  border: 2px solid var(--kairo-border-strong);
+  background-color: var(--kairo-surface);
+  color: var(--kairo-fg);
+  border-radius: var(--kairo-radius);
+  box-shadow: var(--kairo-shadow);
+  font-family: 'IBM Plex Mono', monospace;
+  user-select: none;
+}
+
+.kairo-spotify-titlebar {
+  background-color: var(--kairo-primary);
+  color: var(--kairo-primary-fg);
+  border-bottom: 2px solid var(--kairo-border-strong);
+  touch-action: none;
+  cursor: grab;
+}
+
+.kairo-spotify-titlebar:active {
+  cursor: grabbing;
+}
+
+.kairo-spotify-artwork {
+  width: 58px;
+  height: 58px;
+  flex-shrink: 0;
+  border: 1.5px solid var(--kairo-border-strong);
+  background-color: var(--kairo-term-bg);
+  border-radius: 2px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.kairo-spotify-artwork img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.kairo-spotify-range {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 6px;
+  background: var(--kairo-bg);
+  border: 1px solid var(--kairo-border-strong);
+  border-radius: 2px;
+  outline: none;
+}
+
+.kairo-spotify-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  background: var(--kairo-accent);
+  border: 1.5px solid var(--kairo-border-strong);
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+.kairo-spotify-range::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  background: var(--kairo-accent);
+  border: 1.5px solid var(--kairo-border-strong);
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+.kairo-spotify-range:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

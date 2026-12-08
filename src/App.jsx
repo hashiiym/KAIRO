@@ -14,6 +14,8 @@ import SyllabusDesk, { INITIAL_SYLLABUS } from './SyllabusDesk';
 import ChatDesk from './ChatDesk';
 import PowerNapOverlay from './PowerNapOverlay';
 import CourseDesk from './CourseDesk';
+import SpotifyMiniPlayer from './components/SpotifyMiniPlayer';
+import { useSpotify } from './hooks/useSpotify';
 import RetroButton from './components/ui/RetroButton';
 import { storage, supabase } from './utils/storage';
 import { notifications } from './utils/notifications';
@@ -137,6 +139,9 @@ export default function App() {
     isRinging: false,
     timeStr: '10:00',
   });
+  const [isMusicOpen, setIsMusicOpen] = useState(false);
+  const [isMusicMinimized, setIsMusicMinimized] = useState(false);
+  const [supabaseUserId, setSupabaseUserId] = useState('anon');
 
   // Shared Syllabus & Classroom Target state
   const [syllabusItems, setSyllabusItems] = useState(() => {
@@ -188,7 +193,7 @@ export default function App() {
     };
   }, [isViewSelectorOpen]);
 
-  const loadSyllabusData = async () => {
+    const loadSyllabusData = async () => {
     try {
       if (supabase) {
         const {
@@ -197,6 +202,7 @@ export default function App() {
         } = await supabase.auth.getUser();
 
         if (!userError && authUser?.id) {
+          setSupabaseUserId(authUser.id);
           const { data, error } = await supabase
             .from('syllabus')
             .select('*')
@@ -213,6 +219,8 @@ export default function App() {
           if (error) {
             console.warn('Supabase syllabus load error:', error.message);
           }
+        } else {
+          setSupabaseUserId('anon');
         }
       }
 
@@ -257,11 +265,14 @@ export default function App() {
 
     let authSubscription = null;
     if (supabase) {
-      const { data } = supabase.auth.onAuthStateChange((event) => {
-        if (event === 'SIGNED_OUT') {
+      const { data } = supabase.auth.onAuthStateChange((event, session) => {
+        if (event === 'SIGNED_OUT' || !session?.user?.id) {
+          setSupabaseUserId('anon');
           try {
             localStorage.removeItem('retrocal_syllabus_v1');
           } catch {}
+        } else {
+          setSupabaseUserId(session.user.id);
         }
         loadSyllabusData();
       });
@@ -399,6 +410,17 @@ export default function App() {
     setTimeout(() => setGlobalStatusBanner(''), 5000);
   };
 
+  const spotify = useSpotify({
+    isOpen: isMusicOpen,
+    isMinimized: isMusicMinimized,
+    activeDeskTab,
+    authUserId: supabaseUserId,
+    onAuthCallbackSuccess: () => {
+      setIsMusicOpen(true);
+      setIsMusicMinimized(false);
+    },
+  });
+
   const activeViewMeta =
     WORKSPACE_VIEWS.find((v) => v.id === activeDeskTab) || WORKSPACE_VIEWS[0];
   const ActiveViewIcon = activeViewMeta.icon;
@@ -435,6 +457,11 @@ export default function App() {
         isPomodoroRunning={isPomodoroRunning}
         onToggleNap={() => setIsNapOpen((prev) => !prev)}
         napStatus={napStatus}
+        onToggleMusic={() => {
+          setIsMusicOpen((prev) => !prev);
+          setIsMusicMinimized(false);
+        }}
+        isMusicOpen={isMusicOpen}
         theme={theme}
         onThemeChange={setTheme}
         density={density}
@@ -449,6 +476,25 @@ export default function App() {
           setPomodoroTimeStr(timeStr);
           setIsPomodoroRunning(running);
         }}
+      />
+
+      {/* Persistent Floating Spotify Music Controller (optional, disabled/prototype until policy confirmed) */}
+      <SpotifyMiniPlayer
+        isOpen={isMusicOpen}
+        isMinimized={isMusicMinimized}
+        onToggleMinimize={() => setIsMusicMinimized((prev) => !prev)}
+        onClose={() => setIsMusicOpen(false)}
+        isModalOpen={
+          isTaskModalOpen ||
+          isAuthModalOpen ||
+          isGoogleSyncModalOpen ||
+          isApiGuideModalOpen ||
+          isHelpModalOpen ||
+          Boolean(currentAlert) ||
+          isChatOpen ||
+          isNapOpen
+        }
+        spotify={spotify}
       />
 
       {/* Main Workstation Container */}

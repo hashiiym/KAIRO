@@ -19,6 +19,7 @@ import {
   Clock,
   Timer,
   Moon,
+  Music,
   Check,
 } from 'lucide-react';
 import { sound } from '../utils/audio';
@@ -54,6 +55,8 @@ export default function RetroMenuBar({
   isPomodoroRunning,
   onToggleNap,
   napStatus,
+  onToggleMusic,
+  isMusicOpen,
   theme,
   onThemeChange,
   density,
@@ -500,6 +503,26 @@ export default function RetroMenuBar({
                   {isNapRunning && (
                     <span className="text-[10px] font-bold px-1.5 py-0.5 bg-[var(--kairo-accent)] text-[var(--kairo-accent-fg)] rounded-[2px]">
                       {napStatus?.timeStr}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    sound.playClick();
+                    onToggleMusic?.();
+                    closeMenus();
+                  }}
+                  className="w-full text-left px-3 py-1.5 hover:bg-[var(--kairo-primary)] hover:text-[var(--kairo-primary-fg)] flex items-center justify-between gap-2 cursor-pointer"
+                >
+                  <span className="flex items-center gap-2">
+                    <Music className="w-3.5 h-3.5 shrink-0" />
+                    <span>Music</span>
+                  </span>
+                  {isMusicOpen && (
+                    <span className="text-[10px] font-bold px-1.5 py-0.5 bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)] rounded-[2px]">
+                      OPEN
                     </span>
                   )}
                 </button>
