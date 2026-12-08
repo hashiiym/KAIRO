@@ -24,6 +24,7 @@ export function useSpotify({
   isMinimized = false,
   activeDeskTab = 'workspace',
   authUserId = 'anon',
+  isAuthReady = true,
   onAuthCallbackSuccess,
 } = {}) {
   const ownerId = authUserId || 'anon';
@@ -31,7 +32,7 @@ export function useSpotify({
   const isConfigured = isSpotifyConfigured();
 
   const [session, setSession] = useState(() =>
-    isPolicyConfirmed ? ensureSpotifySessionOwner(ownerId) : null
+    isPolicyConfirmed && isAuthReady ? ensureSpotifySessionOwner(ownerId) : null
   );
   const [playback, setPlayback] = useState(null);
   const [devices, setDevices] = useState([]);
@@ -46,6 +47,7 @@ export function useSpotify({
 
   const commandLockRef = useRef(false);
   const mountedRef = useRef(true);
+  const callbackHandledRef = useRef(false);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -64,6 +66,7 @@ export function useSpotify({
 
   // Isolate Spotify session when KAIRO user logs out or switches accounts
   useEffect(() => {
+    if (!isAuthReady) return;
     if (!isPolicyConfirmed) {
       setSession(null);
       setPlayback(null);
@@ -76,12 +79,16 @@ export function useSpotify({
       setPlayback(null);
       setDevices([]);
     }
-  }, [ownerId, isPolicyConfirmed]);
+  }, [isAuthReady, ownerId, isPolicyConfirmed]);
 
-  // Handle OAuth 2.0 PKCE callback in URL on initial mount
+  // Handle OAuth 2.0 PKCE callback only after Supabase auth initialization resolves
   useEffect(() => {
+    if (!isAuthReady || callbackHandledRef.current) return;
     let active = true;
     handleSpotifyCallbackInUrl(ownerId).then((res) => {
+      if (res?.handled) {
+        callbackHandledRef.current = true;
+      }
       if (!active || !mountedRef.current || !res?.handled) return;
       if (res.error) {
         setError({ code: 'AUTH_ERROR', message: res.error });
@@ -94,7 +101,7 @@ export function useSpotify({
     return () => {
       active = false;
     };
-  }, [ownerId]);
+  }, [isAuthReady, ownerId]);
 
   const handleApiError = useCallback(
     (err) => {

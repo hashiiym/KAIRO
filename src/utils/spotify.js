@@ -168,8 +168,12 @@ export async function startSpotifyLogin(ownerId = 'anon') {
   window.location.assign(`${SPOTIFY_AUTH_URL}?${params.toString()}`);
 }
 
+let callbackInFlight = null;
+const exchangedAuthCodes = new Set();
+
 export async function handleSpotifyCallbackInUrl(currentOwnerId = 'anon') {
   if (typeof window === 'undefined') return { handled: false };
+  if (callbackInFlight) return callbackInFlight;
 
   const url = new URL(window.location.href);
   const code = url.searchParams.get('code');
@@ -177,22 +181,32 @@ export async function handleSpotifyCallbackInUrl(currentOwnerId = 'anon') {
   const state = url.searchParams.get('state');
   const isCallbackPath = url.pathname.replace(/\/+$/, '') === '/spotify-callback';
 
+  const cleanUrl = () => {
+    const clean = new URL(url.href);
+    clean.searchParams.delete('code');
+    clean.searchParams.delete('state');
+    clean.searchParams.delete('error');
+    clean.searchParams.delete('error_description');
+    const targetPath = isCallbackPath ? '/' : clean.pathname || '/';
+    const nextUrl = `${targetPath}${clean.search}${clean.hash}`;
+    window.history.replaceState({}, '', nextUrl || '/');
+  };
+
   let pkceRaw = null;
   try {
     pkceRaw = sessionStorage.getItem(PKCE_STORAGE_KEY);
   } catch {}
 
+  if (!code && !errorParam) {
+    if (isCallbackPath) cleanUrl();
+    return { handled: false };
+  }
   if (!isCallbackPath && !pkceRaw) {
     return { handled: false };
   }
-  if (!code && !errorParam) {
-    return { handled: false };
-  }
 
-  const cleanUrl = () => {
-    const targetPath = isCallbackPath ? '/' : url.pathname || '/';
-    window.history.replaceState({}, '', targetPath);
-  };
+  // Strip OAuth query parameters immediately so reloads or strict-mode remounts cannot replay them
+  cleanUrl();
 
   let stored = null;
   try {
@@ -203,7 +217,6 @@ export async function handleSpotifyCallbackInUrl(currentOwnerId = 'anon') {
   } catch {}
 
   if (errorParam) {
-    cleanUrl();
     return {
       handled: true,
       error: `Spotify authorization denied: ${errorParam}`,
@@ -211,7 +224,6 @@ export async function handleSpotifyCallbackInUrl(currentOwnerId = 'anon') {
   }
 
   if (!stored?.verifier || !stored?.state || stored.state !== state) {
-    cleanUrl();
     return {
       handled: true,
       error: 'Spotify authorization state mismatch. Please retry connecting.',
@@ -219,7 +231,6 @@ export async function handleSpotifyCallbackInUrl(currentOwnerId = 'anon') {
   }
 
   if (stored.ownerId !== (currentOwnerId || 'anon')) {
-    cleanUrl();
     return {
       handled: true,
       error: 'Spotify login session changed before callback completed. Please reconnect.',
@@ -227,53 +238,60 @@ export async function handleSpotifyCallbackInUrl(currentOwnerId = 'anon') {
   }
 
   if (!isSpotifyPolicyConfirmed()) {
-    cleanUrl();
     return {
       handled: true,
       error: 'Spotify live API controls are disabled until policy compatibility is confirmed.',
     };
   }
 
-  try {
-    const body = new URLSearchParams({
-      grant_type: 'authorization_code',
-      code,
-      redirect_uri: getSpotifyRedirectUri(),
-      client_id: getSpotifyClientId(),
-      code_verifier: stored.verifier,
-    });
+  if (exchangedAuthCodes.has(code)) {
+    return { handled: false };
+  }
+  exchangedAuthCodes.add(code);
 
-    const res = await fetch(SPOTIFY_TOKEN_URL, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: body.toString(),
-    });
-    const payload = await res.json().catch(() => ({}));
-    if (!res.ok || !payload.access_token) {
-      cleanUrl();
+  callbackInFlight = (async () => {
+    try {
+      const body = new URLSearchParams({
+        grant_type: 'authorization_code',
+        code,
+        redirect_uri: getSpotifyRedirectUri(),
+        client_id: getSpotifyClientId(),
+        code_verifier: stored.verifier,
+      });
+
+      const res = await fetch(SPOTIFY_TOKEN_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: body.toString(),
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok || !payload.access_token) {
+        return {
+          handled: true,
+          error: payload.error_description || payload.error || 'Spotify token exchange failed.',
+        };
+      }
+
+      const session = {
+        accessToken: payload.access_token,
+        refreshToken: payload.refresh_token || null,
+        expiresAt: Date.now() + Math.max(60, Number(payload.expires_in) || 3600) * 1000,
+        scope: payload.scope || SPOTIFY_SCOPES.join(' '),
+        ownerId: currentOwnerId || 'anon',
+      };
+      writeSpotifySession(session);
+      return { handled: true, session };
+    } catch (err) {
       return {
         handled: true,
-        error: payload.error_description || payload.error || 'Spotify token exchange failed.',
+        error: err?.message || 'Network error exchanging Spotify authorization code.',
       };
+    } finally {
+      callbackInFlight = null;
     }
+  })();
 
-    const session = {
-      accessToken: payload.access_token,
-      refreshToken: payload.refresh_token || null,
-      expiresAt: Date.now() + Math.max(60, Number(payload.expires_in) || 3600) * 1000,
-      scope: payload.scope || SPOTIFY_SCOPES.join(' '),
-      ownerId: currentOwnerId || 'anon',
-    };
-    writeSpotifySession(session);
-    cleanUrl();
-    return { handled: true, session };
-  } catch (err) {
-    cleanUrl();
-    return {
-      handled: true,
-      error: err?.message || 'Network error exchanging Spotify authorization code.',
-    };
-  }
+  return callbackInFlight;
 }
 
 let refreshInFlight = null;
