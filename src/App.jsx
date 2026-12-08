@@ -142,6 +142,7 @@ export default function App() {
   const [isMusicOpen, setIsMusicOpen] = useState(false);
   const [isMusicMinimized, setIsMusicMinimized] = useState(false);
   const [supabaseUserId, setSupabaseUserId] = useState('anon');
+  const [isSupabaseAuthReady, setIsSupabaseAuthReady] = useState(() => !supabase);
 
   // Shared Syllabus & Classroom Target state
   const [syllabusItems, setSyllabusItems] = useState(() => {
@@ -196,32 +197,38 @@ export default function App() {
     const loadSyllabusData = async () => {
     try {
       if (supabase) {
-        const {
-          data: { user: authUser },
-          error: userError,
-        } = await supabase.auth.getUser();
+        try {
+          const {
+            data: { user: authUser },
+            error: userError,
+          } = await supabase.auth.getUser();
 
-        if (!userError && authUser?.id) {
-          setSupabaseUserId(authUser.id);
-          const { data, error } = await supabase
-            .from('syllabus')
-            .select('*')
-            .eq('user_id', authUser.id)
-            .order('sort_order', { ascending: true });
+          if (!userError && authUser?.id) {
+            setSupabaseUserId(authUser.id);
+            const { data, error } = await supabase
+              .from('syllabus')
+              .select('*')
+              .eq('user_id', authUser.id)
+              .order('sort_order', { ascending: true });
 
-          if (!error && Array.isArray(data)) {
-            setSyllabusItems(data);
-            try {
-              localStorage.setItem('retrocal_syllabus_v1', JSON.stringify(data));
-            } catch {}
-            return;
+            if (!error && Array.isArray(data)) {
+              setSyllabusItems(data);
+              try {
+                localStorage.setItem('retrocal_syllabus_v1', JSON.stringify(data));
+              } catch {}
+              return;
+            }
+            if (error) {
+              console.warn('Supabase syllabus load error:', error.message);
+            }
+          } else {
+            setSupabaseUserId('anon');
           }
-          if (error) {
-            console.warn('Supabase syllabus load error:', error.message);
-          }
-        } else {
-          setSupabaseUserId('anon');
+        } finally {
+          setIsSupabaseAuthReady(true);
         }
+      } else {
+        setIsSupabaseAuthReady(true);
       }
 
       const saved = localStorage.getItem('retrocal_syllabus_v1');
@@ -274,6 +281,7 @@ export default function App() {
         } else {
           setSupabaseUserId(session.user.id);
         }
+        setIsSupabaseAuthReady(true);
         loadSyllabusData();
       });
       authSubscription = data?.subscription || null;
@@ -415,6 +423,7 @@ export default function App() {
     isMinimized: isMusicMinimized,
     activeDeskTab,
     authUserId: supabaseUserId,
+    isAuthReady: isSupabaseAuthReady,
     onAuthCallbackSuccess: () => {
       setIsMusicOpen(true);
       setIsMusicMinimized(false);
