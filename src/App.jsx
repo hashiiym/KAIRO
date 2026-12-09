@@ -28,6 +28,12 @@ import {
 } from './utils/taskActions';
 import { importCurriculumCsvFile } from './utils/curriculumImport';
 import {
+  clearLocalModuleNotesCache,
+  fetchModuleNotesFromSupabase,
+  MODULE_NOTES_UPDATED_EVENT,
+  readLocalModuleNotesCache,
+} from './utils/moduleNotes';
+import {
   getSavedTheme,
   getSavedDensity,
   applyThemePreferences,
@@ -169,6 +175,7 @@ export default function App() {
     return INITIAL_SYLLABUS;
   });
   const [classroomTarget, setClassroomTarget] = useState(null);
+  const [moduleNotes, setModuleNotes] = useState(() => readLocalModuleNotesCache());
 
   const isViewSelectorOpen = activeMenu === 'workspace-nav';
 
@@ -258,9 +265,19 @@ export default function App() {
     }
   };
 
+  const loadModuleNotes = async () => {
+    const res = await fetchModuleNotesFromSupabase();
+    if (res.ok && Array.isArray(res.notes)) {
+      setModuleNotes(res.notes);
+    } else if (!res.ok) {
+      console.warn('App module_notes load error:', res.error);
+    }
+  };
+
   const loadAllCurriculum = () => {
     loadCurriculumData('syllabus', 'retrocal_syllabus_v1', setSyllabusItems);
     loadCurriculumData('classroom', 'retrocal_classroom_v1', setClassroomItems);
+    loadModuleNotes();
   };
 
   useEffect(() => {
@@ -293,14 +310,24 @@ export default function App() {
         loadCurriculumData('classroom', 'retrocal_classroom_v1', setClassroomItems);
       }
     };
+    const handleModuleNotesUpdated = (e) => {
+      if (Array.isArray(e?.detail)) {
+        setModuleNotes(e.detail);
+      } else {
+        loadModuleNotes();
+      }
+    };
     window.addEventListener('retrocal_syllabus_updated', handleSyllabusUpdated);
     window.addEventListener('retrocal_classroom_updated', handleClassroomUpdated);
+    window.addEventListener(MODULE_NOTES_UPDATED_EVENT, handleModuleNotesUpdated);
 
     let authSubscription = null;
     if (supabase) {
       const { data } = supabase.auth.onAuthStateChange((event, session) => {
         if (event === 'SIGNED_OUT' || !session?.user?.id) {
           setSupabaseUserId('anon');
+          clearLocalModuleNotesCache();
+          setModuleNotes([]);
           try {
             localStorage.removeItem('retrocal_syllabus_v1');
             localStorage.removeItem('retrocal_classroom_v1');
@@ -321,6 +348,7 @@ export default function App() {
       notifications.stopTaskReminderCheck();
       window.removeEventListener('retrocal_syllabus_updated', handleSyllabusUpdated);
       window.removeEventListener('retrocal_classroom_updated', handleClassroomUpdated);
+      window.removeEventListener(MODULE_NOTES_UPDATED_EVENT, handleModuleNotesUpdated);
       authSubscription?.unsubscribe();
     };
   }, []);
@@ -970,6 +998,7 @@ export default function App() {
             onClose={() => setActiveDeskTab('workspace')}
             classroomItems={classroomItems}
             onClassroomChange={handleClassroomChange}
+            moduleNotes={moduleNotes}
             targetTopic={classroomTarget}
           />
         )}
@@ -979,6 +1008,7 @@ export default function App() {
             embedded
             syllabusItems={syllabusItems}
             onSyllabusChange={handleSyllabusChange}
+            moduleNotes={moduleNotes}
             onOpenClassroom={handleOpenClassroomTopic}
             onClose={() => setActiveDeskTab('workspace')}
           />
