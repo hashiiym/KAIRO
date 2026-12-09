@@ -29,6 +29,13 @@ import ProgressBar from './components/ui/ProgressBar';
 import RetroButton from './components/ui/RetroButton';
 import EmptyState from './components/ui/EmptyState';
 import Modal from './components/ui/Modal';
+import ModuleNotesButton from './components/ui/ModuleNotesButton';
+import {
+  fetchModuleNotesFromSupabase,
+  findNoteForModule,
+  MODULE_NOTES_UPDATED_EVENT,
+  readLocalModuleNotesCache,
+} from './utils/moduleNotes';
 
 const LOCAL_STORAGE_KEY = 'retrocal_classroom_v1';
 
@@ -121,6 +128,7 @@ export default function CourseDesk({
   onClassroomChange,
   syllabusItems: externalSyllabusItems,
   onSyllabusChange,
+  moduleNotes: externalModuleNotes,
   targetTopic,
 }) {
   const providedItems = externalClassroomItems ?? externalSyllabusItems;
@@ -128,6 +136,8 @@ export default function CourseDesk({
 
   const [internalSyllabusItems, setInternalSyllabusItems] = useState([]);
   const syllabusItems = providedItems ?? internalSyllabusItems;
+  const [internalModuleNotes, setInternalModuleNotes] = useState(() => readLocalModuleNotesCache());
+  const moduleNotes = externalModuleNotes ?? internalModuleNotes;
 
   const [isLoading, setIsLoading] = useState(!providedItems?.length);
   const [selectedSubject, setSelectedSubject] = useState(null);
@@ -250,16 +260,35 @@ export default function CourseDesk({
 
     loadClassroom();
 
+    if (!externalModuleNotes) {
+      fetchModuleNotesFromSupabase().then((res) => {
+        if (isMounted && res.ok) setInternalModuleNotes(res.notes);
+      });
+    }
+
+    const handleNotesUpdated = (e) => {
+      if (!externalModuleNotes && Array.isArray(e?.detail)) {
+        setInternalModuleNotes(e.detail);
+      }
+    };
+    window.addEventListener(MODULE_NOTES_UPDATED_EVENT, handleNotesUpdated);
+
     let authSubscription = null;
     if (supabase) {
       const { data } = supabase.auth.onAuthStateChange(() => {
         loadClassroom();
+        if (!externalModuleNotes) {
+          fetchModuleNotesFromSupabase().then((res) => {
+            if (isMounted && res.ok) setInternalModuleNotes(res.notes);
+          });
+        }
       });
       authSubscription = data?.subscription || null;
     }
 
     return () => {
       isMounted = false;
+      window.removeEventListener(MODULE_NOTES_UPDATED_EVENT, handleNotesUpdated);
       authSubscription?.unsubscribe();
     };
   }, []);
@@ -815,15 +844,24 @@ export default function CourseDesk({
         {groupedModules.map((mod) => {
           const isCollapsed = Boolean(collapsedModules[mod.moduleName]);
           const modLearned = mod.topics.filter((t) => t.is_learned).length;
+          const moduleNote = findNoteForModule(moduleNotes, activeCourse.subject, mod.moduleName);
 
           return (
             <div key={mod.moduleName}>
-              <button
-                type="button"
+              <div
+                role="button"
+                tabIndex={0}
                 onClick={() => toggleModuleCollapse(mod.moduleName)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    toggleModuleCollapse(mod.moduleName);
+                  }
+                }}
+                aria-expanded={!isCollapsed}
                 className="w-full text-left px-3 py-2 bg-[var(--kairo-surface)] hover:bg-[var(--kairo-bg)] flex items-center justify-between gap-2 cursor-pointer border-b border-[var(--kairo-border-subtle)] transition-colors duration-150"
               >
-                <div className="flex items-center gap-1.5 min-w-0">
+                <div className="flex items-center gap-1.5 min-w-0 flex-1">
                   {isCollapsed ? (
                     <ChevronRight className="w-3.5 h-3.5 shrink-0 text-[var(--kairo-muted)]" />
                   ) : (
@@ -833,10 +871,17 @@ export default function CourseDesk({
                     {mod.moduleName}
                   </span>
                 </div>
-                <span className="text-[10px] font-mono text-[var(--kairo-muted)] shrink-0">
-                  {modLearned}/{mod.topics.length}
-                </span>
-              </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <ModuleNotesButton
+                    notesUrl={moduleNote?.notes_url}
+                    moduleName={mod.moduleName}
+                    compact
+                  />
+                  <span className="text-[10px] font-mono text-[var(--kairo-muted)]">
+                    {modLearned}/{mod.topics.length}
+                  </span>
+                </div>
+              </div>
 
               {!isCollapsed && (
                 <div className="divide-y divide-[var(--kairo-border-subtle)]">

@@ -20,8 +20,20 @@ import ProgressBar from './components/ui/ProgressBar';
 import RetroButton from './components/ui/RetroButton';
 import DropdownMenu from './components/ui/DropdownMenu';
 import EmptyState from './components/ui/EmptyState';
+import ModuleNotesButton from './components/ui/ModuleNotesButton';
 import { generateUuid } from './utils/csv';
 import { importCurriculumCsvFile } from './utils/curriculumImport';
+import {
+  clearLocalModuleNotesCache,
+  deleteModuleNoteInSupabase,
+  fetchModuleNotesFromSupabase,
+  findNoteForModule,
+  importModuleNotesCsvText,
+  MODULE_NOTES_UPDATED_EVENT,
+  readLocalModuleNotesCache,
+  SAMPLE_MODULE_NOTES_CSV,
+  upsertModuleNoteInSupabase,
+} from './utils/moduleNotes';
 
 export const INITIAL_SYLLABUS = [
   {
@@ -114,10 +126,13 @@ export default function SyllabusDesk({
   embedded = false,
   syllabusItems: externalSyllabusItems,
   onSyllabusChange,
+  moduleNotes: externalModuleNotes,
   onOpenClassroom,
 }) {
   const [internalSyllabusItems, setInternalSyllabusItems] = useState([]);
   const syllabusItems = externalSyllabusItems ?? internalSyllabusItems;
+  const [internalModuleNotes, setInternalModuleNotes] = useState(() => readLocalModuleNotesCache());
+  const moduleNotes = externalModuleNotes ?? internalModuleNotes;
 
   const [isLoading, setIsLoading] = useState(false);
   const [authUser, setAuthUser] = useState(null);
@@ -128,12 +143,16 @@ export default function SyllabusDesk({
   const [collapsedSubjects, setCollapsedSubjects] = useState({});
   const [collapsedModules, setCollapsedModules] = useState({});
   const [showAddForm, setShowAddForm] = useState(false);
+  const [editingNoteKey, setEditingNoteKey] = useState(null);
+  const [noteUrlInput, setNoteUrlInput] = useState('');
+  const [isSavingNote, setIsSavingNote] = useState(false);
 
   const [newSubject, setNewSubject] = useState('');
   const [newModule, setNewModule] = useState('');
   const [newTopic, setNewTopic] = useState('');
 
   const fileInputRef = useRef(null);
+  const notesFileInputRef = useRef(null);
   const syllabusItemsRef = useRef(syllabusItems);
   syllabusItemsRef.current = syllabusItems;
 
@@ -217,22 +236,42 @@ export default function SyllabusDesk({
     if (!isOpen && !embedded) return;
 
     fetchSyllabus();
+    if (!externalModuleNotes) {
+      fetchModuleNotesFromSupabase().then((res) => {
+        if (res.ok) setInternalModuleNotes(res.notes);
+      });
+    }
+
+    const handleNotesUpdated = (e) => {
+      if (!externalModuleNotes && Array.isArray(e?.detail)) {
+        setInternalModuleNotes(e.detail);
+      }
+    };
+    window.addEventListener(MODULE_NOTES_UPDATED_EVENT, handleNotesUpdated);
 
     let authSubscription = null;
     if (supabase) {
       const { data } = supabase.auth.onAuthStateChange((event) => {
         if (event === 'SIGNED_OUT') {
           setAuthUser(null);
+          clearLocalModuleNotesCache();
+          if (!externalModuleNotes) setInternalModuleNotes([]);
           try {
             localStorage.removeItem(LOCAL_STORAGE_KEY);
           } catch {}
         }
         fetchSyllabus();
+        if (!externalModuleNotes) {
+          fetchModuleNotesFromSupabase().then((res) => {
+            if (res.ok) setInternalModuleNotes(res.notes);
+          });
+        }
       });
       authSubscription = data?.subscription || null;
     }
 
     return () => {
+      window.removeEventListener(MODULE_NOTES_UPDATED_EVENT, handleNotesUpdated);
       authSubscription?.unsubscribe();
     };
   }, [isOpen, embedded]);
@@ -454,6 +493,116 @@ Database Systems,Module 1: Normalization,Lossless Decomposition and Dependency P
     document.body.removeChild(link);
   };
 
+  const handleDownloadNotesTemplate = () => {
+    sound.playClick();
+    const blob = new Blob([SAMPLE_MODULE_NOTES_CSV], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('download', 'kairo_module_notes_template.csv');
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  const handleNotesCsvImport = (e) => {
+    const file = e?.target?.files?.[0];
+    if (!file) return;
+    e.target.value = '';
+
+    sound.playClick();
+    setErrorMessage('');
+    setFeedbackMessage('');
+
+    const reader = new FileReader();
+    reader.onload = async (event) => {
+      const text = event.target?.result;
+      if (!text || typeof text !== 'string') return;
+      const result = await importModuleNotesCsvText(text, syllabusItemsRef.current || []);
+      if (!result.ok) {
+        setErrorMessage(result.error);
+        return;
+      }
+      if (!externalModuleNotes) setInternalModuleNotes(result.notes);
+      sound.playComplete();
+      if (result.warnings?.length > 0) {
+        setErrorMessage(
+          `Imported ${result.upsertedCount} module notes, with warnings: ${result.warnings.join(' ')}`
+        );
+      } else {
+        setFeedbackMessage(
+          `Synced ${result.upsertedCount} module PDF note${result.upsertedCount === 1 ? '' : 's'} to Supabase.`
+        );
+        setTimeout(() => setFeedbackMessage(''), 6000);
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  const handleOpenModuleNoteEditor = (subject, moduleName, existingNote) => {
+    sound.playClick();
+    const modKey = `${subject}::${moduleName}`;
+    if (editingNoteKey === modKey) {
+      setEditingNoteKey(null);
+      setNoteUrlInput('');
+      return;
+    }
+    setErrorMessage('');
+    setEditingNoteKey(modKey);
+    setNoteUrlInput(existingNote?.notes_url || '');
+  };
+
+  const handleSaveModuleNote = async (e, subject, moduleName) => {
+    e.preventDefault();
+    if (isSavingNote) return;
+    setIsSavingNote(true);
+    setErrorMessage('');
+    setFeedbackMessage('');
+
+    try {
+      const res = await upsertModuleNoteInSupabase({
+        subject,
+        module_name: moduleName,
+        notes_url: noteUrlInput,
+      });
+      if (!res.ok) {
+        setErrorMessage(res.error);
+        return;
+      }
+      if (!externalModuleNotes) setInternalModuleNotes(res.notes);
+      sound.playComplete();
+      setEditingNoteKey(null);
+      setNoteUrlInput('');
+      setFeedbackMessage(`Saved notes link for ${moduleName}.`);
+      setTimeout(() => setFeedbackMessage(''), 4000);
+    } finally {
+      setIsSavingNote(false);
+    }
+  };
+
+  const handleRemoveModuleNote = async (subject, moduleName) => {
+    if (isSavingNote) return;
+    setIsSavingNote(true);
+    setErrorMessage('');
+    setFeedbackMessage('');
+
+    try {
+      const res = await deleteModuleNoteInSupabase({ subject, module_name: moduleName });
+      if (!res.ok) {
+        setErrorMessage(res.error);
+        return;
+      }
+      if (!externalModuleNotes) setInternalModuleNotes(res.notes);
+      sound.playDelete();
+      setEditingNoteKey(null);
+      setNoteUrlInput('');
+      setFeedbackMessage(`Removed notes link for ${moduleName}.`);
+      setTimeout(() => setFeedbackMessage(''), 4000);
+    } finally {
+      setIsSavingNote(false);
+    }
+  };
+
   const handleWipeSyllabus = async () => {
     const confirmed = window.confirm('Wipe all academic syllabus records? This cannot be undone.');
     if (!confirmed) return;
@@ -562,7 +711,7 @@ Database Systems,Module 1: Normalization,Lossless Decomposition and Dependency P
 
           <DropdownMenu
             align="right"
-            widthClass="w-48"
+            widthClass="w-56"
             trigger={({ toggle, isOpen: menuOpen }) => (
               <button
                 type="button"
@@ -595,12 +744,37 @@ Database Systems,Module 1: Normalization,Lossless Decomposition and Dependency P
                   type="button"
                   onClick={() => {
                     close();
+                    if (notesFileInputRef.current) {
+                      notesFileInputRef.current.value = '';
+                      notesFileInputRef.current.click();
+                    }
+                  }}
+                  className="w-full text-left px-3 py-1.5 hover:bg-[var(--kairo-primary)] hover:text-[var(--kairo-primary-fg)] flex items-center gap-2 cursor-pointer"
+                >
+                  <FileUp className="w-3.5 h-3.5" />
+                  <span>Import Notes CSV</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    close();
                     handleDownloadTemplate();
                   }}
                   className="w-full text-left px-3 py-1.5 hover:bg-[var(--kairo-primary)] hover:text-[var(--kairo-primary-fg)] flex items-center gap-2 cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>Download Template</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    close();
+                    handleDownloadNotesTemplate();
+                  }}
+                  className="w-full text-left px-3 py-1.5 hover:bg-[var(--kairo-primary)] hover:text-[var(--kairo-primary-fg)] flex items-center gap-2 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Download Notes Template</span>
                 </button>
                 <div className="border-t border-[var(--kairo-border-subtle)] my-1" />
                 <button
@@ -625,6 +799,13 @@ Database Systems,Module 1: Normalization,Lossless Decomposition and Dependency P
         type="file"
         accept=".csv"
         onChange={handleCsvImport}
+        className="hidden"
+      />
+      <input
+        ref={notesFileInputRef}
+        type="file"
+        accept=".csv"
+        onChange={handleNotesCsvImport}
         className="hidden"
       />
 
@@ -885,25 +1066,106 @@ Database Systems,Module 1: Normalization,Lossless Decomposition and Dependency P
                       {Object.entries(modulesMap).map(([moduleName, topics]) => {
                         const modKey = `${subject}::${moduleName}`;
                         const isModCollapsed = Boolean(collapsedModules[modKey]);
+                        const moduleNote = findNoteForModule(moduleNotes, subject, moduleName);
+                        const isEditingNote = editingNoteKey === modKey;
                         return (
                           <div key={moduleName}>
-                            <button
-                              type="button"
+                            <div
+                              role="button"
+                              tabIndex={0}
                               onClick={() => toggleModule(subject, moduleName)}
-                              className="w-full text-left bg-[var(--kairo-surface)] hover:bg-[var(--kairo-bg)] px-3.5 py-2 font-semibold text-xs flex items-center justify-between border-b border-[var(--kairo-border-subtle)] cursor-pointer transition-colors duration-150"
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter' || e.key === ' ') {
+                                  e.preventDefault();
+                                  toggleModule(subject, moduleName);
+                                }
+                              }}
+                              aria-expanded={!isModCollapsed}
+                              className="w-full text-left bg-[var(--kairo-surface)] hover:bg-[var(--kairo-bg)] px-3.5 py-2 font-semibold text-xs flex items-center justify-between gap-2 border-b border-[var(--kairo-border-subtle)] cursor-pointer transition-colors duration-150"
                             >
-                              <span className="flex items-center gap-1.5 text-[var(--kairo-fg)]">
+                              <span className="flex items-center gap-1.5 text-[var(--kairo-fg)] min-w-0">
                                 {isModCollapsed ? (
-                                  <ChevronRight className="w-3.5 h-3.5 text-[var(--kairo-muted)]" />
+                                  <ChevronRight className="w-3.5 h-3.5 shrink-0 text-[var(--kairo-muted)]" />
                                 ) : (
-                                  <ChevronDown className="w-3.5 h-3.5 text-[var(--kairo-muted)]" />
+                                  <ChevronDown className="w-3.5 h-3.5 shrink-0 text-[var(--kairo-muted)]" />
                                 )}
-                                <span>{moduleName}</span>
+                                <span className="truncate">{moduleName}</span>
                               </span>
-                              <span className="text-[11px] font-normal text-[var(--kairo-muted)]">
-                                {topics.length} {topics.length === 1 ? 'topic' : 'topics'}
-                              </span>
-                            </button>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <ModuleNotesButton
+                                  notesUrl={moduleNote?.notes_url}
+                                  moduleName={moduleName}
+                                />
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleOpenModuleNoteEditor(subject, moduleName, moduleNote);
+                                  }}
+                                  onKeyDown={(e) => e.stopPropagation()}
+                                  title={
+                                    moduleNote
+                                      ? `Edit or remove notes PDF link for ${moduleName}`
+                                      : `Add Google Drive PDF notes link for ${moduleName}`
+                                  }
+                                  className="px-1.5 py-0.5 border border-[var(--kairo-border-subtle)] hover:border-[var(--kairo-border-strong)] bg-[var(--kairo-elevated)] text-[var(--kairo-fg)] rounded-[2px] font-mono text-[10px] font-medium cursor-pointer"
+                                >
+                                  {moduleNote ? 'Edit Note' : '+ Note'}
+                                </button>
+                                <span className="text-[11px] font-normal text-[var(--kairo-muted)]">
+                                  {topics.length} {topics.length === 1 ? 'topic' : 'topics'}
+                                </span>
+                              </div>
+                            </div>
+
+                            {isEditingNote && (
+                              <form
+                                onSubmit={(e) => handleSaveModuleNote(e, subject, moduleName)}
+                                className="px-3.5 py-2 bg-[var(--kairo-elevated)] border-b border-[var(--kairo-border-subtle)] flex flex-col sm:flex-row items-stretch sm:items-center gap-2 text-xs font-mono"
+                              >
+                                <input
+                                  type="url"
+                                  value={noteUrlInput}
+                                  onChange={(e) => setNoteUrlInput(e.target.value)}
+                                  placeholder="https://drive.google.com/file/d/.../view"
+                                  aria-label={`Notes PDF URL for ${moduleName}`}
+                                  required
+                                  className="flex-1 border border-[var(--kairo-border-subtle)] focus:border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] px-2.5 py-1 text-xs bg-[var(--kairo-surface)] text-[var(--kairo-fg)] outline-none"
+                                />
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <RetroButton
+                                    type="submit"
+                                    variant="primary"
+                                    size="xs"
+                                    disabled={isSavingNote}
+                                  >
+                                    {isSavingNote ? 'Saving…' : 'Save'}
+                                  </RetroButton>
+                                  {moduleNote && (
+                                    <RetroButton
+                                      type="button"
+                                      variant="secondary"
+                                      size="xs"
+                                      disabled={isSavingNote}
+                                      onClick={() => handleRemoveModuleNote(subject, moduleName)}
+                                    >
+                                      Remove
+                                    </RetroButton>
+                                  )}
+                                  <RetroButton
+                                    type="button"
+                                    variant="secondary"
+                                    size="xs"
+                                    onClick={() => {
+                                      setEditingNoteKey(null);
+                                      setNoteUrlInput('');
+                                    }}
+                                  >
+                                    Cancel
+                                  </RetroButton>
+                                </div>
+                              </form>
+                            )}
 
                             {!isModCollapsed && (
                               <div className="divide-y divide-[var(--kairo-border-subtle)]">
