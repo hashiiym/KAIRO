@@ -16,6 +16,7 @@ import {
   subWeeks,
 } from 'date-fns';
 import { sound } from '../utils/audio';
+import { supabase } from '../utils/storage';
 import Tabs from './ui/Tabs';
 import Modal from './ui/Modal';
 import RetroWindow from './RetroWindow';
@@ -31,6 +32,7 @@ export const PRIORITY_WEIGHTS = {
 export default function CalendarDesk({
   tasks,
   googleEvents = [],
+  classroomItems = null,
   syllabusItems = [],
   onOpenClassroomTopic,
   activeView,
@@ -45,6 +47,81 @@ export default function CalendarDesk({
   const [currentMonth, setCurrentMonth] = useState(new Date());
   const [selectedDayObj, setSelectedDayObj] = useState(new Date());
   const [overflowModalDate, setOverflowModalDate] = useState(null);
+  const [fetchedClassroomItems, setFetchedClassroomItems] = useState(null);
+
+  useEffect(() => {
+    let isMounted = true;
+
+    const loadScheduledClassroom = async () => {
+      if (!supabase) return;
+      try {
+        const {
+          data: { user },
+          error: userError,
+        } = await supabase.auth.getUser();
+
+        if (!isMounted) return;
+        if (userError || !user?.id) {
+          setFetchedClassroomItems(null);
+          return;
+        }
+
+        const { data, error } = await supabase
+          .from('classroom')
+          .select('*')
+          .eq('user_id', user.id)
+          .not('scheduled_date', 'is', null)
+          .order('sort_order', { ascending: true });
+
+        if (!error && Array.isArray(data) && isMounted) {
+          setFetchedClassroomItems(data);
+        } else if (error) {
+          console.warn('CalendarDesk Supabase classroom fetch warning:', error.message);
+        }
+      } catch (err) {
+        console.warn('CalendarDesk classroom fetch error:', err);
+      }
+    };
+
+    loadScheduledClassroom();
+
+    const handleClassroomUpdated = (e) => {
+      if (Array.isArray(e?.detail)) {
+        setFetchedClassroomItems(e.detail.filter((item) => item?.scheduled_date));
+      } else {
+        loadScheduledClassroom();
+      }
+    };
+    window.addEventListener('retrocal_classroom_updated', handleClassroomUpdated);
+
+    let authSubscription = null;
+    if (supabase) {
+      const { data } = supabase.auth.onAuthStateChange((event) => {
+        if (event === 'SIGNED_OUT') {
+          setFetchedClassroomItems(null);
+        } else {
+          loadScheduledClassroom();
+        }
+      });
+      authSubscription = data?.subscription || null;
+    }
+
+    return () => {
+      isMounted = false;
+      window.removeEventListener('retrocal_classroom_updated', handleClassroomUpdated);
+      authSubscription?.unsubscribe();
+    };
+  }, []);
+
+  const scheduledClassroomItems = useMemo(() => {
+    const source =
+      fetchedClassroomItems !== null
+        ? fetchedClassroomItems
+        : Array.isArray(classroomItems)
+          ? classroomItems
+          : syllabusItems;
+    return (source || []).filter((item) => Boolean(item?.scheduled_date));
+  }, [fetchedClassroomItems, classroomItems, syllabusItems]);
 
   useEffect(() => {
     if (selectedDate) {
@@ -101,7 +178,7 @@ export default function CalendarDesk({
     onSelectDate(format(day, 'yyyy-MM-dd'));
   };
 
-  // Combine tasks, scheduled syllabus classes & Google Events for a specific date string
+  // Combine tasks, scheduled classroom lectures & Google Events for a specific date string
   const getItemsForDate = (dateStr) => {
     const dayTasks = tasks
       .filter((t) => t.date === dateStr)
@@ -111,7 +188,7 @@ export default function CalendarDesk({
         sortWeight: PRIORITY_WEIGHTS[(t.priority || '').toUpperCase()] || 0,
       }));
 
-    const dayClasses = syllabusItems
+    const dayClasses = scheduledClassroomItems
       .filter((s) => s.scheduled_date && String(s.scheduled_date).slice(0, 10) === dateStr)
       .map((s) => ({
         ...s,
@@ -186,7 +263,7 @@ export default function CalendarDesk({
   const overflowItems = useMemo(() => {
     if (!overflowModalDate) return [];
     return getItemsForDate(overflowModalDate);
-  }, [overflowModalDate, tasks, syllabusItems, googleEvents]);
+  }, [overflowModalDate, tasks, scheduledClassroomItems, googleEvents]);
 
   return (
     <div className="space-y-3 font-mono">

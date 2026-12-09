@@ -5,10 +5,10 @@ import { sound } from './utils/audio';
 import { Send, Terminal, Trash2, RotateCcw } from 'lucide-react';
 import KairoLogo from './components/ui/KairoLogo';
 
-const SYLLABUS_STORAGE_KEY = 'retrocal_syllabus_v1';
+const CLASSROOM_STORAGE_KEY = 'retrocal_classroom_v1';
 const MAX_CONTEXT_CHARS = 2800;
 
-function sortSyllabusRows(rows) {
+function sortClassroomRows(rows) {
   return [...rows].sort((a, b) => {
     const ordA = typeof a.sort_order === 'number' ? a.sort_order : Number.MAX_SAFE_INTEGER;
     const ordB = typeof b.sort_order === 'number' ? b.sort_order : Number.MAX_SAFE_INTEGER;
@@ -20,7 +20,7 @@ function sortSyllabusRows(rows) {
   });
 }
 
-async function loadAllSyllabusRows() {
+async function loadAllClassroomRows() {
   if (supabase) {
     try {
       const {
@@ -29,7 +29,7 @@ async function loadAllSyllabusRows() {
       } = await supabase.auth.getUser();
       if (!userError && user?.id) {
         const { data, error } = await supabase
-          .from('syllabus')
+          .from('classroom')
           .select('*')
           .eq('user_id', user.id)
           .order('sort_order', { ascending: true });
@@ -38,12 +38,12 @@ async function loadAllSyllabusRows() {
         }
       }
     } catch (err) {
-      console.warn('ChatDesk Supabase syllabus read warning:', err);
+      console.warn('ChatDesk Supabase classroom read warning:', err);
     }
   }
 
   try {
-    const saved = localStorage.getItem(SYLLABUS_STORAGE_KEY);
+    const saved = localStorage.getItem(CLASSROOM_STORAGE_KEY);
     if (saved) {
       const parsed = JSON.parse(saved);
       if (Array.isArray(parsed) && parsed.length > 0) return parsed;
@@ -55,7 +55,7 @@ async function loadAllSyllabusRows() {
 
 async function fetchMinifiedContext() {
   let allTasks = [];
-  let allSyllabus = [];
+  let allClassroom = [];
 
   try {
     let userId = null;
@@ -99,7 +99,7 @@ async function fetchMinifiedContext() {
         }));
     }
 
-    allSyllabus = await loadAllSyllabusRows();
+    allClassroom = await loadAllClassroomRows();
   } catch (err) {
     console.error('Failed to compile minified context:', err);
   }
@@ -129,21 +129,21 @@ async function fetchMinifiedContext() {
           .join('\n')
       : 'NO PENDING TASKS FOR NEXT 7 DAYS.';
 
-  const syllabusBySubject = {};
-  sortSyllabusRows(allSyllabus).forEach((item) => {
+  const classroomBySubject = {};
+  sortClassroomRows(allClassroom).forEach((item) => {
     const subj = (item.subject || 'GENERAL STUDIES').toUpperCase().trim();
-    if (!syllabusBySubject[subj]) {
-      syllabusBySubject[subj] = { total: 0, learned: 0, revised: 0, unlearned: [] };
+    if (!classroomBySubject[subj]) {
+      classroomBySubject[subj] = { total: 0, learned: 0, revised: 0, unlearned: [] };
     }
-    syllabusBySubject[subj].total += 1;
-    if (item.is_learned) syllabusBySubject[subj].learned += 1;
-    else syllabusBySubject[subj].unlearned.push(item);
-    if (item.is_revised) syllabusBySubject[subj].revised += 1;
+    classroomBySubject[subj].total += 1;
+    if (item.is_learned) classroomBySubject[subj].learned += 1;
+    else classroomBySubject[subj].unlearned.push(item);
+    if (item.is_revised) classroomBySubject[subj].revised += 1;
   });
 
-  const subjectEntries = Object.entries(syllabusBySubject);
+  const subjectEntries = Object.entries(classroomBySubject);
 
-  const syllabusSummaryText =
+  const classroomSummaryText =
     subjectEntries.length > 0
       ? subjectEntries
           .map(
@@ -151,7 +151,7 @@ async function fetchMinifiedContext() {
               `${subj}: ${stats.learned}/${stats.total} learned, ${stats.revised} revised`
           )
           .join('\n')
-      : 'NO SYLLABUS TOPICS LOGGED.';
+      : 'NO CLASSROOM LECTURES LOGGED.';
 
   const upcomingLines = [];
   subjectEntries.forEach(([subj, stats]) => {
@@ -167,15 +167,15 @@ async function fetchMinifiedContext() {
   });
 
   const upcomingTopicsText =
-    upcomingLines.length > 0 ? upcomingLines.join('\n') : 'ALL SYLLABUS TOPICS LEARNED.';
+    upcomingLines.length > 0 ? upcomingLines.join('\n') : 'ALL CLASSROOM LECTURES LEARNED.';
 
   let compressedContext = `[PENDING TASKS (NEXT 7 DAYS, MAX 20)]:
 ${minifiedTasksText}
 
-[SYLLABUS PROGRESS SUMMARY]:
-${syllabusSummaryText}
+[CLASSROOM LECTURE PROGRESS SUMMARY]:
+${classroomSummaryText}
 
-[NEXT UPCOMING UNLEARNED TOPICS (MAX 5/SUBJECT)]:
+[NEXT UPCOMING UNLEARNED LECTURES (MAX 5/SUBJECT)]:
 ${upcomingTopicsText}`;
 
   if (compressedContext.length > MAX_CONTEXT_CHARS) {
@@ -188,7 +188,7 @@ ${upcomingTopicsText}`;
     stats: {
       tasks: filteredTasks.length,
       subjects: subjectEntries.length,
-      totalTopics: allSyllabus.length,
+      totalTopics: allClassroom.length,
     },
   };
 }
@@ -568,8 +568,8 @@ export default function ChatDesk({ isOpen, onClose, setTasks }) {
         const targetTopic = payload.topic || '';
         const targetDate = payload.scheduled_date || new Date().toISOString().split('T')[0];
 
-        const currentSyllabus = await loadAllSyllabusRows();
-        const matched = findMatchingSyllabusItem(currentSyllabus, targetSubject, targetTopic);
+        const currentClassroom = await loadAllClassroomRows();
+        const matched = findMatchingSyllabusItem(currentClassroom, targetSubject, targetTopic);
 
         if (!matched) {
           setMessages((prev) => [
@@ -579,46 +579,70 @@ export default function ChatDesk({ isOpen, onClose, setTasks }) {
               role: 'system',
               usedProvider,
               fallbackTriggered,
-              text: `Could not match topic "${targetTopic}" (${targetSubject || 'any subject'}) in your syllabus.`,
+              text: `Could not match lecture "${targetTopic}" (${targetSubject || 'any subject'}) in your classroom.`,
               time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
             },
           ]);
         } else {
+          let scheduleError = null;
           if (supabase) {
             try {
-              const { error: updErr } = await supabase
-                .from('syllabus')
+              const {
+                data: { user },
+              } = await supabase.auth.getUser();
+              let query = supabase
+                .from('classroom')
                 .update({ scheduled_date: targetDate })
                 .eq('id', matched.id);
-              if (updErr) console.error('Supabase syllabus schedule update error:', updErr);
+              if (user?.id) query = query.eq('user_id', user.id);
+              const { error: updErr } = await query;
+              if (updErr) {
+                console.error('Supabase classroom schedule update error:', updErr);
+                scheduleError = updErr.message;
+              }
             } catch (updEx) {
               console.error('Supabase schedule_topic exception:', updEx);
+              scheduleError = updEx?.message || 'Unknown Supabase error';
             }
           }
 
-          const updatedSyllabus = currentSyllabus.map((item) =>
-            item.id === matched.id ? { ...item, scheduled_date: targetDate } : item
-          );
-
-          try {
-            localStorage.setItem(SYLLABUS_STORAGE_KEY, JSON.stringify(updatedSyllabus));
-            window.dispatchEvent(
-              new CustomEvent('retrocal_syllabus_updated', { detail: updatedSyllabus })
+          if (scheduleError) {
+            setMessages((prev) => [
+              ...prev,
+              {
+                id: 'msg-sched-err-' + Date.now(),
+                role: 'system',
+                usedProvider,
+                fallbackTriggered,
+                text: `Failed to schedule lecture "${matched.topic}" in Classroom: ${scheduleError}`,
+                time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+              },
+            ]);
+          } else {
+            const updatedClassroom = currentClassroom.map((item) =>
+              item.id === matched.id ? { ...item, scheduled_date: targetDate } : item
             );
-          } catch {}
 
-          setMessages((prev) => [
-            ...prev,
-            {
-              id: 'msg-topic-sched-' + Date.now(),
-              role: 'system',
-              usedProvider,
-              fallbackTriggered,
-              text: `Topic scheduled: ${matched.topic}\nSubject: ${matched.subject} · Scheduled Date: ${targetDate}`,
-              time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-            },
-          ]);
-          sound.playComplete?.();
+            try {
+              localStorage.setItem(CLASSROOM_STORAGE_KEY, JSON.stringify(updatedClassroom));
+              window.dispatchEvent(
+                new CustomEvent('retrocal_classroom_updated', { detail: updatedClassroom })
+              );
+            } catch {}
+
+            setMessages((prev) => [
+              ...prev,
+              {
+                id: 'msg-topic-sched-' + Date.now(),
+                role: 'system',
+                usedProvider,
+                fallbackTriggered,
+                text: `Lecture scheduled: ${matched.topic}\nSubject: ${matched.subject} · Scheduled Date: ${targetDate}`,
+                time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+              },
+            ]);
+            sound.playComplete?.();
+          }
         }
       } else {
         const textContent = data.text || data.reply || 'No response received from AI engine.';
