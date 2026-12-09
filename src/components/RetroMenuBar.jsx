@@ -5,6 +5,8 @@ import {
   LogOut,
   Plus,
   FileUp,
+  BookOpen,
+  Tv,
   Download,
   Database,
   Info,
@@ -40,6 +42,8 @@ export default function RetroMenuBar({
   setActiveMenu,
   onNewTask,
   onImportCsv,
+  onImportSyllabusCsv,
+  onImportClassroomCsv,
   onExportJson,
   onWipeTasks,
   onOpenAuth,
@@ -294,7 +298,35 @@ export default function RetroMenuBar({
                   className="w-full text-left px-3 py-2 hover:bg-[var(--kairo-primary)] hover:text-[var(--kairo-primary-fg)] flex items-center gap-2.5 cursor-pointer"
                 >
                   <FileUp className="w-3.5 h-3.5 shrink-0" />
-                  <span>Import CSV…</span>
+                  <span>Import Tasks CSV…</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    sound.playClick();
+                    closeMenus();
+                    onImportSyllabusCsv?.();
+                  }}
+                  className="w-full text-left px-3 py-2 hover:bg-[var(--kairo-primary)] hover:text-[var(--kairo-primary-fg)] flex items-center gap-2.5 cursor-pointer"
+                >
+                  <BookOpen className="w-3.5 h-3.5 shrink-0" />
+                  <span>Import Syllabus CSV</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    sound.playClick();
+                    closeMenus();
+                    onImportClassroomCsv?.();
+                  }}
+                  className="w-full text-left px-3 py-2 hover:bg-[var(--kairo-primary)] hover:text-[var(--kairo-primary-fg)] flex items-center gap-2.5 cursor-pointer"
+                >
+                  <Tv className="w-3.5 h-3.5 shrink-0" />
+                  <span>Import Classroom CSV</span>
                 </button>
 
                 <button

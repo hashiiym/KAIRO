@@ -20,7 +20,8 @@ import ProgressBar from './components/ui/ProgressBar';
 import RetroButton from './components/ui/RetroButton';
 import DropdownMenu from './components/ui/DropdownMenu';
 import EmptyState from './components/ui/EmptyState';
-import { generateUuid, parseCsv, parseSyllabusCsvRecords } from './utils/csv';
+import { generateUuid } from './utils/csv';
+import { importCurriculumCsvFile } from './utils/curriculumImport';
 
 export const INITIAL_SYLLABUS = [
   {
@@ -346,102 +347,34 @@ export default function SyllabusDesk({
     setErrorMessage('');
     setFeedbackMessage('');
 
-    const reader = new FileReader();
-    reader.onload = async (event) => {
-      try {
-        const text = event.target?.result;
-        if (!text || typeof text !== 'string') return;
+    const currentItems = syllabusItemsRef.current || [];
+    const maxOrder = currentItems.reduce(
+      (max, item) =>
+        typeof item.sort_order === 'number' && Number.isFinite(item.sort_order)
+          ? Math.max(max, item.sort_order)
+          : max,
+      0
+    );
 
-        const parsedRows = parseCsv(text);
-        if (parsedRows.length === 0) {
-          setErrorMessage('CSV file is empty.');
-          return;
-        }
-
-        if (!supabase) {
-          setErrorMessage('Supabase is not configured. Cannot sync CSV rows to cloud.');
-          return;
-        }
-
-        const {
-          data: { user },
-          error: userError,
-        } = await supabase.auth.getUser();
-
-        if (userError) {
-          setErrorMessage(`Authentication error: ${userError.message}`);
-          return;
-        }
-        if (!user?.id) {
-          setErrorMessage('Sign in first before importing a syllabus CSV to Supabase cloud sync.');
-          return;
-        }
-        setAuthUser(user);
-
-        const currentItems = syllabusItemsRef.current || [];
-        const maxOrder = currentItems.reduce(
-          (max, item) =>
-            typeof item.sort_order === 'number' && Number.isFinite(item.sort_order)
-              ? Math.max(max, item.sort_order)
-              : max,
-          0
-        );
-
-        const parsedRecords = parseSyllabusCsvRecords(text, {
-          userId: user.id,
-          startingOrder: Math.max(maxOrder + 1, currentItems.length + 1),
-        });
-
-        if (parsedRecords.length === 0) {
-          setErrorMessage('No valid topics parsed from CSV. Expected: Subject, Module, Topic.');
-          return;
-        }
-
-        const rows = parsedRecords.map((row) => ({
-          ...row,
-          user_id: user.id,
-          scheduled_date: row.scheduled_date === '' ? null : (row.scheduled_date ?? null),
-          video_id: row.video_id === '' ? null : (row.video_id ?? null),
-        }));
-
-        const { data: insertedRows, error: insertError } = await supabase
-          .from('syllabus')
-          .insert(rows)
-          .select();
-
-        if (insertError) {
-          console.error('Supabase syllabus import error:', insertError);
-          setErrorMessage(`Supabase syllabus insert failed: ${insertError.message}`);
-          return;
-        }
-
+    importCurriculumCsvFile(file, {
+      tableName: 'syllabus',
+      localStorageKey: LOCAL_STORAGE_KEY,
+      eventName: 'retrocal_syllabus_updated',
+      startingOrder: Math.max(maxOrder + 1, currentItems.length + 1),
+      onError: (msg) => setErrorMessage(msg),
+      onSuccess: (result) => {
+        if (result.user) setAuthUser(result.user);
         sound.playComplete();
-
-        const { data: syncedRows, error: fetchError } = await supabase
-          .from('syllabus')
-          .select('*')
-          .eq('user_id', user.id)
-          .order('sort_order', { ascending: true });
-
-        if (!fetchError && Array.isArray(syncedRows)) {
-          updateLocalAndState(syncedRows);
-        } else {
-          const appliedRows = Array.isArray(insertedRows) && insertedRows.length > 0 ? insertedRows : rows;
-          updateLocalAndState([...currentItems, ...appliedRows]);
-        }
-
-        const subjectCount = new Set(rows.map((r) => r.subject)).size;
+        const appliedRows = result.syncedFromCloud
+          ? result.rows
+          : [...currentItems, ...result.rows];
+        updateLocalAndState(appliedRows);
         setFeedbackMessage(
-          `Synced ${rows.length} topics across ${subjectCount} subjects to Supabase.`
+          `Synced ${result.insertedCount} topics across ${result.subjectCount} subjects to Supabase.`
         );
         setTimeout(() => setFeedbackMessage(''), 6000);
-      } catch (err) {
-        console.error('CSV Import error:', err);
-        setErrorMessage(err?.message || 'Error importing syllabus CSV to Supabase.');
-      }
-    };
-
-    reader.readAsText(file);
+      },
+    });
   };
 
   const handleQuickAdd = async (e) => {

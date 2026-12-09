@@ -135,7 +135,7 @@ export function parseSyllabusCsvRecords(text, { userId = null, startingOrder = 1
   const learnedHeaderTokens = new Set(['is_learned', 'learned']);
   const revisedHeaderTokens = new Set(['is_revised', 'revised']);
   const dateHeaderTokens = new Set(['scheduled_date', 'schedule_date', 'schedule', 'date']);
-  const videoHeaderTokens = new Set(['video_id', 'video', 'youtube_id', 'yt_id']);
+  const videoHeaderTokens = new Set(['video_id', 'video', 'youtube_id', 'yt_id', 'video_url', 'youtube_url']);
 
   const hasHeader = firstHeaders.some(
     (h) => subjectHeaderTokens.has(h) || moduleHeaderTokens.has(h) || topicHeaderTokens.has(h)
@@ -178,14 +178,20 @@ export function parseSyllabusCsvRecords(text, { userId = null, startingOrder = 1
     const rawTopic = cols[topicIdx] || (cols.length > 2 ? cols[2] : cols[1]);
     if (!rawTopic || !rawTopic.trim()) continue;
 
+    const rowSortIdx = !hasHeader && cols.length >= 4 ? 3 : sortOrderIdx;
+    const rowLearnedIdx = !hasHeader && cols.length >= 5 ? 4 : learnedIdx;
+    const rowRevisedIdx = !hasHeader && cols.length >= 6 ? 5 : revisedIdx;
+    const rowDateIdx = !hasHeader && cols.length >= 7 ? 6 : scheduledDateIdx;
+    const rowVideoIdx = !hasHeader && cols.length >= 8 ? 7 : videoIdIdx;
+
     const fallbackOrder = startingOrder + records.length;
     const sortOrder =
-      sortOrderIdx !== -1 ? parseCsvInt(cols[sortOrderIdx], fallbackOrder) : fallbackOrder;
-    const isLearned = learnedIdx !== -1 ? parseCsvBoolean(cols[learnedIdx]) : false;
-    const isRevised = revisedIdx !== -1 ? parseCsvBoolean(cols[revisedIdx]) : false;
+      rowSortIdx !== -1 ? parseCsvInt(cols[rowSortIdx], fallbackOrder) : fallbackOrder;
+    const isLearned = rowLearnedIdx !== -1 ? parseCsvBoolean(cols[rowLearnedIdx]) : false;
+    const isRevised = rowRevisedIdx !== -1 ? parseCsvBoolean(cols[rowRevisedIdx]) : false;
     const scheduledDate =
-      scheduledDateIdx !== -1 ? normalizeNullableCsvString(cols[scheduledDateIdx]) : null;
-    const videoId = videoIdIdx !== -1 ? normalizeNullableCsvString(cols[videoIdIdx]) : null;
+      rowDateIdx !== -1 ? normalizeNullableCsvString(cols[rowDateIdx]) : null;
+    const videoId = rowVideoIdx !== -1 ? normalizeNullableCsvString(cols[rowVideoIdx]) : null;
 
     records.push({
       id: generateUuid(),

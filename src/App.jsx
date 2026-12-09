@@ -26,6 +26,7 @@ import {
   exportTasksToJson,
   wipeAllUserTasks,
 } from './utils/taskActions';
+import { importCurriculumCsvFile } from './utils/curriculumImport';
 import {
   getSavedTheme,
   getSavedDensity,
@@ -94,6 +95,8 @@ export default function App() {
   const [activeMenu, setActiveMenu] = useState(null);
   const viewSelectorRef = useRef(null);
   const globalCsvInputRef = useRef(null);
+  const globalSyllabusCsvInputRef = useRef(null);
+  const globalClassroomCsvInputRef = useRef(null);
 
   // Application State
   const [tasks, setTasks] = useState(() => storage.getTasks());
@@ -144,10 +147,20 @@ export default function App() {
   const [supabaseUserId, setSupabaseUserId] = useState('anon');
   const [isSupabaseAuthReady, setIsSupabaseAuthReady] = useState(() => !supabase);
 
-  // Shared Syllabus & Classroom Target state
+  // Shared Syllabus (`syllabus` table) & Classroom (`classroom` table) state
   const [syllabusItems, setSyllabusItems] = useState(() => {
     try {
       const saved = localStorage.getItem('retrocal_syllabus_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {}
+    return INITIAL_SYLLABUS;
+  });
+  const [classroomItems, setClassroomItems] = useState(() => {
+    try {
+      const saved = localStorage.getItem('retrocal_classroom_v1');
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) return parsed;
@@ -194,7 +207,7 @@ export default function App() {
     };
   }, [isViewSelectorOpen]);
 
-    const loadSyllabusData = async () => {
+  const loadCurriculumData = async (tableName, localKey, setter) => {
     try {
       if (supabase) {
         try {
@@ -206,20 +219,20 @@ export default function App() {
           if (!userError && authUser?.id) {
             setSupabaseUserId(authUser.id);
             const { data, error } = await supabase
-              .from('syllabus')
+              .from(tableName)
               .select('*')
               .eq('user_id', authUser.id)
               .order('sort_order', { ascending: true });
 
             if (!error && Array.isArray(data)) {
-              setSyllabusItems(data);
+              setter(data);
               try {
-                localStorage.setItem('retrocal_syllabus_v1', JSON.stringify(data));
+                localStorage.setItem(localKey, JSON.stringify(data));
               } catch {}
               return;
             }
             if (error) {
-              console.warn('Supabase syllabus load error:', error.message);
+              console.warn(`Supabase ${tableName} load error:`, error.message);
             }
           } else {
             setSupabaseUserId('anon');
@@ -231,18 +244,23 @@ export default function App() {
         setIsSupabaseAuthReady(true);
       }
 
-      const saved = localStorage.getItem('retrocal_syllabus_v1');
+      const saved = localStorage.getItem(localKey);
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          setSyllabusItems(parsed);
+          setter(parsed);
           return;
         }
       }
-      setSyllabusItems(INITIAL_SYLLABUS);
+      setter(INITIAL_SYLLABUS);
     } catch (err) {
-      console.warn('App syllabus load error:', err);
+      console.warn(`App ${tableName} load error:`, err);
     }
+  };
+
+  const loadAllCurriculum = () => {
+    loadCurriculumData('syllabus', 'retrocal_syllabus_v1', setSyllabusItems);
+    loadCurriculumData('classroom', 'retrocal_classroom_v1', setClassroomItems);
   };
 
   useEffect(() => {
@@ -259,16 +277,24 @@ export default function App() {
     });
 
     notifications.startTaskReminderCheck(() => storage.getTasks());
-    loadSyllabusData();
+    loadAllCurriculum();
 
     const handleSyllabusUpdated = (e) => {
       if (Array.isArray(e?.detail)) {
         setSyllabusItems(e.detail);
       } else {
-        loadSyllabusData();
+        loadCurriculumData('syllabus', 'retrocal_syllabus_v1', setSyllabusItems);
+      }
+    };
+    const handleClassroomUpdated = (e) => {
+      if (Array.isArray(e?.detail)) {
+        setClassroomItems(e.detail);
+      } else {
+        loadCurriculumData('classroom', 'retrocal_classroom_v1', setClassroomItems);
       }
     };
     window.addEventListener('retrocal_syllabus_updated', handleSyllabusUpdated);
+    window.addEventListener('retrocal_classroom_updated', handleClassroomUpdated);
 
     let authSubscription = null;
     if (supabase) {
@@ -277,12 +303,13 @@ export default function App() {
           setSupabaseUserId('anon');
           try {
             localStorage.removeItem('retrocal_syllabus_v1');
+            localStorage.removeItem('retrocal_classroom_v1');
           } catch {}
         } else {
           setSupabaseUserId(session.user.id);
         }
         setIsSupabaseAuthReady(true);
-        loadSyllabusData();
+        loadAllCurriculum();
       });
       authSubscription = data?.subscription || null;
     }
@@ -293,6 +320,7 @@ export default function App() {
       unsubAlerts();
       notifications.stopTaskReminderCheck();
       window.removeEventListener('retrocal_syllabus_updated', handleSyllabusUpdated);
+      window.removeEventListener('retrocal_classroom_updated', handleClassroomUpdated);
       authSubscription?.unsubscribe();
     };
   }, []);
@@ -330,11 +358,19 @@ export default function App() {
     } catch {}
   };
 
-  const handleOpenClassroomTopic = (syllabusItem) => {
-    if (!syllabusItem) return;
+  const handleClassroomChange = (nextItems) => {
+    setClassroomItems(nextItems);
+    try {
+      localStorage.setItem('retrocal_classroom_v1', JSON.stringify(nextItems));
+    } catch {}
+  };
+
+  const handleOpenClassroomTopic = (lectureItem) => {
+    if (!lectureItem) return;
     setClassroomTarget({
-      subject: syllabusItem.subject,
-      topicId: syllabusItem.id,
+      subject: lectureItem.subject,
+      topicId: lectureItem.id,
+      topicName: lectureItem.topic,
       nonce: Date.now(),
     });
     setActiveDeskTab('classroom');
@@ -388,11 +424,11 @@ export default function App() {
     return await storage.addTask(taskData);
   };
 
-  // Shared File Menu Data Handlers (reusing utils/taskActions.js)
-  const handleTriggerGlobalCsv = () => {
-    if (globalCsvInputRef.current) {
-      globalCsvInputRef.current.value = '';
-      globalCsvInputRef.current.click();
+  // Shared File Menu Data Handlers (Tasks, Syllabus, Classroom)
+  const triggerFileInput = (ref) => {
+    if (ref?.current) {
+      ref.current.value = '';
+      ref.current.click();
     }
   };
 
@@ -402,12 +438,50 @@ export default function App() {
     importTasksCsvFile(file, {
       onComplete: (newTasks, combined) => {
         setTasks(combined);
-        setGlobalStatusBanner(`Imported ${newTasks.length} tasks (${newTasks[0].tag}).`);
+        setGlobalStatusBanner({
+          isError: false,
+          message: `Imported ${newTasks.length} tasks (${newTasks[0].tag}).`,
+        });
         setTimeout(() => setGlobalStatusBanner(''), 5000);
       },
       onError: (msg) => {
-        setGlobalStatusBanner(msg);
-        setTimeout(() => setGlobalStatusBanner(''), 5000);
+        setGlobalStatusBanner({ isError: true, message: msg });
+      },
+    });
+  };
+
+  const handleCurriculumCsvChange = (e, { tableName, localKey, eventName, items, setter }) => {
+    const file = e?.target?.files?.[0];
+    if (!file) return;
+    e.target.value = '';
+
+    const currentItems = items || [];
+    const maxOrder = currentItems.reduce(
+      (max, item) =>
+        typeof item.sort_order === 'number' && Number.isFinite(item.sort_order)
+          ? Math.max(max, item.sort_order)
+          : max,
+      0
+    );
+
+    importCurriculumCsvFile(file, {
+      tableName,
+      localStorageKey: localKey,
+      eventName,
+      startingOrder: Math.max(maxOrder + 1, currentItems.length + 1),
+      onError: (msg) => {
+        setGlobalStatusBanner({ isError: true, message: msg });
+      },
+      onSuccess: (result) => {
+        sound.playComplete();
+        const nextRows = result.syncedFromCloud ? result.rows : [...currentItems, ...result.rows];
+        setter(nextRows);
+        const label = tableName === 'classroom' ? 'classroom lectures' : 'syllabus topics';
+        setGlobalStatusBanner({
+          isError: false,
+          message: `Synced ${result.insertedCount} ${label} across ${result.subjectCount} subjects to Supabase.`,
+        });
+        setTimeout(() => setGlobalStatusBanner(''), 6000);
       },
     });
   };
@@ -440,12 +514,42 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col retro-desktop-bg overflow-x-hidden">
-      {/* Hidden shared CSV file input for File > Import CSV */}
+      {/* Hidden shared CSV file inputs for File > Import Tasks / Syllabus / Classroom CSV */}
       <input
         ref={globalCsvInputRef}
         type="file"
         accept=".csv"
         onChange={handleGlobalCsvChange}
+        className="hidden"
+      />
+      <input
+        ref={globalSyllabusCsvInputRef}
+        type="file"
+        accept=".csv"
+        onChange={(e) =>
+          handleCurriculumCsvChange(e, {
+            tableName: 'syllabus',
+            localKey: 'retrocal_syllabus_v1',
+            eventName: 'retrocal_syllabus_updated',
+            items: syllabusItems,
+            setter: setSyllabusItems,
+          })
+        }
+        className="hidden"
+      />
+      <input
+        ref={globalClassroomCsvInputRef}
+        type="file"
+        accept=".csv"
+        onChange={(e) =>
+          handleCurriculumCsvChange(e, {
+            tableName: 'classroom',
+            localKey: 'retrocal_classroom_v1',
+            eventName: 'retrocal_classroom_updated',
+            items: classroomItems,
+            setter: setClassroomItems,
+          })
+        }
         className="hidden"
       />
 
@@ -454,7 +558,9 @@ export default function App() {
         activeMenu={activeMenu}
         setActiveMenu={setActiveMenu}
         onNewTask={handleOpenNewTask}
-        onImportCsv={handleTriggerGlobalCsv}
+        onImportCsv={() => triggerFileInput(globalCsvInputRef)}
+        onImportSyllabusCsv={() => triggerFileInput(globalSyllabusCsvInputRef)}
+        onImportClassroomCsv={() => triggerFileInput(globalClassroomCsvInputRef)}
         onExportJson={handleGlobalExportJson}
         onWipeTasks={handleGlobalWipeTasks}
         onOpenAuth={() => setIsAuthModalOpen(true)}
@@ -513,12 +619,23 @@ export default function App() {
       {/* Main Workstation Container */}
       <main className="flex-1 max-w-[1600px] w-full mx-auto p-[var(--kairo-desk-pad)] space-y-[var(--kairo-panel-gap)] min-w-0">
         {globalStatusBanner && (
-          <div className="px-3.5 py-2 border border-[var(--kairo-border-strong)] bg-[var(--kairo-elevated)] rounded-[var(--kairo-radius)] text-xs font-mono font-semibold flex items-center justify-between gap-2">
-            <span>{globalStatusBanner}</span>
+          <div
+            role={globalStatusBanner?.isError ? 'alert' : 'status'}
+            className={`px-3.5 py-2 border rounded-[var(--kairo-radius)] text-xs font-mono font-semibold flex items-center justify-between gap-2 ${
+              globalStatusBanner?.isError
+                ? 'border-[var(--kairo-danger)] bg-[#FDECEC] text-[var(--kairo-danger)]'
+                : 'border-[var(--kairo-border-strong)] bg-[var(--kairo-elevated)] text-[var(--kairo-fg)]'
+            }`}
+          >
+            <span>
+              {typeof globalStatusBanner === 'string'
+                ? globalStatusBanner
+                : globalStatusBanner.message}
+            </span>
             <button
               type="button"
               onClick={() => setGlobalStatusBanner('')}
-              className="text-[11px] text-[var(--kairo-muted)] hover:text-[var(--kairo-fg)] cursor-pointer"
+              className="text-[11px] underline opacity-80 hover:opacity-100 cursor-pointer shrink-0"
             >
               Dismiss
             </button>
@@ -766,7 +883,7 @@ export default function App() {
                   <CalendarDesk
                     tasks={tasks}
                     googleEvents={googleEvents}
-                    syllabusItems={syllabusItems}
+                    classroomItems={classroomItems}
                     onOpenClassroomTopic={handleOpenClassroomTopic}
                     activeView={activeCalendarView}
                     setActiveView={setActiveCalendarView}
@@ -832,7 +949,7 @@ export default function App() {
             <CalendarDesk
               tasks={tasks}
               googleEvents={googleEvents}
-              syllabusItems={syllabusItems}
+              classroomItems={classroomItems}
               onOpenClassroomTopic={handleOpenClassroomTopic}
               activeView={activeCalendarView}
               setActiveView={setActiveCalendarView}
@@ -851,8 +968,8 @@ export default function App() {
         {activeDeskTab === 'classroom' && (
           <CourseDesk
             onClose={() => setActiveDeskTab('workspace')}
-            syllabusItems={syllabusItems}
-            onSyllabusChange={handleSyllabusChange}
+            classroomItems={classroomItems}
+            onClassroomChange={handleClassroomChange}
             targetTopic={classroomTarget}
           />
         )}

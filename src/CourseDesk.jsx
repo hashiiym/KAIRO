@@ -30,7 +30,7 @@ import RetroButton from './components/ui/RetroButton';
 import EmptyState from './components/ui/EmptyState';
 import Modal from './components/ui/Modal';
 
-const LOCAL_STORAGE_KEY = 'retrocal_syllabus_v1';
+const LOCAL_STORAGE_KEY = 'retrocal_classroom_v1';
 
 function normalizeAltIds(raw) {
   if (Array.isArray(raw)) return raw.filter((id) => typeof id === 'string' && id.trim());
@@ -117,14 +117,19 @@ function getSubjectMonogram(subject) {
 
 export default function CourseDesk({
   onClose,
+  classroomItems: externalClassroomItems,
+  onClassroomChange,
   syllabusItems: externalSyllabusItems,
   onSyllabusChange,
   targetTopic,
 }) {
-  const [internalSyllabusItems, setInternalSyllabusItems] = useState([]);
-  const syllabusItems = externalSyllabusItems ?? internalSyllabusItems;
+  const providedItems = externalClassroomItems ?? externalSyllabusItems;
+  const onItemsChange = onClassroomChange ?? onSyllabusChange;
 
-  const [isLoading, setIsLoading] = useState(!externalSyllabusItems?.length);
+  const [internalSyllabusItems, setInternalSyllabusItems] = useState([]);
+  const syllabusItems = providedItems ?? internalSyllabusItems;
+
+  const [isLoading, setIsLoading] = useState(!providedItems?.length);
   const [selectedSubject, setSelectedSubject] = useState(null);
   const [activeTopicId, setActiveTopicId] = useState(null);
   const [collapsedModules, setCollapsedModules] = useState({});
@@ -152,17 +157,18 @@ export default function CourseDesk({
   const saveLocalCache = (items) => {
     try {
       localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(items));
+      window.dispatchEvent(new CustomEvent('retrocal_classroom_updated', { detail: items }));
     } catch (e) {
       console.warn('CourseDesk localStorage sync warning:', e);
     }
   };
 
   const updateSyllabusItems = (updater) => {
-    if (typeof onSyllabusChange === 'function') {
+    if (typeof onItemsChange === 'function') {
       const base = syllabusItemsRef.current || [];
       const next = typeof updater === 'function' ? updater(base) : updater;
       syllabusItemsRef.current = next;
-      onSyllabusChange(next);
+      onItemsChange(next);
       saveLocalCache(next);
     } else {
       setInternalSyllabusItems((prev) => {
@@ -180,11 +186,11 @@ export default function CourseDesk({
     }, 4500);
   };
 
-  // Load syllabus items (only show loading if we have no preloaded items)
+  // Load classroom items from Supabase `classroom` table (fallback to local cache / seed)
   useEffect(() => {
     let isMounted = true;
 
-    const loadSyllabus = async () => {
+    const loadClassroom = async () => {
       if (!syllabusItemsRef.current || syllabusItemsRef.current.length === 0) {
         setIsLoading(true);
       }
@@ -197,7 +203,7 @@ export default function CourseDesk({
 
           if (!userError && user?.id) {
             const { data, error } = await supabase
-              .from('syllabus')
+              .from('classroom')
               .select('*')
               .eq('user_id', user.id)
               .order('sort_order', { ascending: true });
@@ -208,10 +214,13 @@ export default function CourseDesk({
               setIsLoading(false);
               return;
             }
+            if (error) {
+              console.warn('CourseDesk Supabase classroom load warning:', error.message);
+            }
           }
         }
 
-        if (externalSyllabusItems && externalSyllabusItems.length > 0) {
+        if (providedItems && providedItems.length > 0) {
           if (!isMounted) return;
           setIsLoading(false);
           return;
@@ -239,12 +248,12 @@ export default function CourseDesk({
       }
     };
 
-    loadSyllabus();
+    loadClassroom();
 
     let authSubscription = null;
     if (supabase) {
       const { data } = supabase.auth.onAuthStateChange(() => {
-        loadSyllabus();
+        loadClassroom();
       });
       authSubscription = data?.subscription || null;
     }
@@ -262,7 +271,18 @@ export default function CourseDesk({
     setCollapsedModules({});
     setVideoError('');
     setCustomUrlInput('');
-    if (targetTopic.topicId) {
+    const currentItems = syllabusItemsRef.current || [];
+    const subjectItems = currentItems.filter(
+      (i) => (i.subject || '').trim().toLowerCase() === targetTopic.subject.trim().toLowerCase()
+    );
+    if (targetTopic.topicId && subjectItems.some((i) => i.id === targetTopic.topicId)) {
+      setActiveTopicId(targetTopic.topicId);
+    } else if (targetTopic.topicName) {
+      const matched = subjectItems.find(
+        (i) => (i.topic || '').trim().toLowerCase() === targetTopic.topicName.trim().toLowerCase()
+      );
+      setActiveTopicId(matched?.id || null);
+    } else if (targetTopic.topicId) {
       setActiveTopicId(targetTopic.topicId);
     }
   }, [targetTopic]);
@@ -357,12 +377,60 @@ export default function CourseDesk({
 
     if (supabase) {
       try {
-        const { error } = await supabase.from('syllabus').update(updates).eq('id', topicId);
-        if (error) console.error('Supabase syllabus update error:', error);
+        const {
+          data: { user },
+        } = await supabase.auth.getUser();
+        let query = supabase.from('classroom').update(updates).eq('id', topicId);
+        if (user?.id) query = query.eq('user_id', user.id);
+        const { error } = await query;
+        if (error) {
+          console.error('Supabase classroom update error:', error);
+          showFeedback(`Cloud sync warning: ${error.message}`);
+        }
       } catch (err) {
-        console.error('Failed to update syllabus row in Supabase:', err);
+        console.error('Failed to update classroom row in Supabase:', err);
       }
     }
+  };
+
+  const handleToggleLearned = async (topicItem) => {
+    if (!topicItem) return;
+    const nextLearned = !topicItem.is_learned;
+    if (nextLearned) {
+      sound.playComplete();
+      if (topicItem.is_revised) {
+        sound.playCelebration();
+        confetti({
+          particleCount: 35,
+          spread: 55,
+          origin: { y: 0.7 },
+          colors: ['#4B607F', '#F3701E', '#F7F0E8', '#1B1B1B'],
+        });
+      }
+    } else {
+      sound.playClick();
+    }
+    await persistTopicUpdate(topicItem.id, { is_learned: nextLearned });
+  };
+
+  const handleToggleRevised = async (topicItem) => {
+    if (!topicItem) return;
+    const nextRevised = !topicItem.is_revised;
+    if (nextRevised) {
+      sound.playComplete();
+      if (topicItem.is_learned) {
+        sound.playCelebration();
+        confetti({
+          particleCount: 35,
+          spread: 55,
+          origin: { y: 0.7 },
+          colors: ['#4B607F', '#F3701E', '#F7F0E8', '#1B1B1B'],
+        });
+      }
+    } else {
+      sound.playClick();
+    }
+    await persistTopicUpdate(topicItem.id, { is_revised: nextRevised });
   };
 
   // Fetch-Once, Cache-Forever YouTube Lecture lookup
@@ -653,10 +721,15 @@ export default function CourseDesk({
       );
 
       if (supabase) {
+        const {
+          data: { user },
+        } = await supabase.auth.getUser();
         const results = await Promise.all(
-          Array.from(dateGroups.entries()).map(([dateStr, ids]) =>
-            supabase.from('syllabus').update({ scheduled_date: dateStr }).in('id', ids)
-          )
+          Array.from(dateGroups.entries()).map(([dateStr, ids]) => {
+            let query = supabase.from('classroom').update({ scheduled_date: dateStr }).in('id', ids);
+            if (user?.id) query = query.eq('user_id', user.id);
+            return query;
+          })
         );
         const firstErr = results.find((r) => r.error)?.error;
         if (firstErr) console.error('Supabase auto-schedule batch error:', firstErr);
@@ -687,10 +760,15 @@ export default function CourseDesk({
 
     if (supabase && subjectIds.length > 0) {
       try {
-        const { error } = await supabase
-          .from('syllabus')
+        const {
+          data: { user },
+        } = await supabase.auth.getUser();
+        let query = supabase
+          .from('classroom')
           .update({ scheduled_date: null })
           .in('id', subjectIds);
+        if (user?.id) query = query.eq('user_id', user.id);
+        const { error } = await query;
         if (error) console.error('Supabase clear schedule error:', error);
       } catch (err) {
         console.error('Clear schedule error:', err);
@@ -791,32 +869,46 @@ export default function CourseDesk({
                         </div>
 
                         <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-mono">
-                          <span
-                            className={`px-1.5 py-0.5 border rounded-[2px] font-semibold ${
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleToggleLearned(topicItem);
+                            }}
+                            aria-pressed={Boolean(topicItem.is_learned)}
+                            title={topicItem.is_learned ? 'Mark as not learned' : 'Mark as learned'}
+                            className={`px-1.5 py-0.5 border rounded-[2px] font-semibold cursor-pointer transition-colors duration-150 ${
                               isActive
                                 ? topicItem.is_learned
                                   ? 'border-white bg-white text-[#1B1B1B]'
-                                  : 'border-white/40 text-white/75'
+                                  : 'border-white/40 text-white/75 hover:border-white hover:text-white'
                                 : topicItem.is_learned
                                   ? 'border-[var(--kairo-border-strong)] bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)]'
-                                  : 'border-[var(--kairo-border-subtle)] text-[var(--kairo-muted)]'
+                                  : 'border-[var(--kairo-border-subtle)] text-[var(--kairo-muted)] hover:border-[var(--kairo-border-strong)] hover:text-[var(--kairo-fg)]'
                             }`}
                           >
                             [LRN]
-                          </span>
-                          <span
-                            className={`px-1.5 py-0.5 border rounded-[2px] font-semibold ${
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleToggleRevised(topicItem);
+                            }}
+                            aria-pressed={Boolean(topicItem.is_revised)}
+                            title={topicItem.is_revised ? 'Mark as not revised' : 'Mark as revised'}
+                            className={`px-1.5 py-0.5 border rounded-[2px] font-semibold cursor-pointer transition-colors duration-150 ${
                               isActive
                                 ? topicItem.is_revised
                                   ? 'border-[var(--kairo-accent)] bg-[var(--kairo-accent)] text-[#1B1B1B]'
-                                  : 'border-white/40 text-white/75'
+                                  : 'border-white/40 text-white/75 hover:border-white hover:text-white'
                                 : topicItem.is_revised
                                   ? 'border-[var(--kairo-border-strong)] bg-[var(--kairo-accent)] text-[var(--kairo-accent-fg)]'
-                                  : 'border-[var(--kairo-border-subtle)] text-[var(--kairo-muted)]'
+                                  : 'border-[var(--kairo-border-subtle)] text-[var(--kairo-muted)] hover:border-[var(--kairo-border-strong)] hover:text-[var(--kairo-fg)]'
                             }`}
                           >
                             [REV]
-                          </span>
+                          </button>
 
                           {/* Manual Scheduled Date Control */}
                           <div
@@ -881,8 +973,8 @@ export default function CourseDesk({
           ) : courseSummaries.length === 0 ? (
             <EmptyState
               icon={<Tv className="w-9 h-9" />}
-              title="No courses in syllabus"
-              description="Open the Syllabus tab to import a CSV or add subjects and topics first."
+              title="No courses in Classroom"
+              description="Use File → Import Classroom CSV to import lecture courses and video playlists first."
             />
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
