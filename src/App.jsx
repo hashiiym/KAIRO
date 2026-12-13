@@ -14,6 +14,7 @@ import SyllabusDesk, { INITIAL_SYLLABUS } from './SyllabusDesk';
 import ChatDesk from './ChatDesk';
 import PowerNapOverlay from './PowerNapOverlay';
 import CourseDesk from './CourseDesk';
+import HabitDesk from './components/HabitDesk';
 import SpotifyMiniPlayer from './components/SpotifyMiniPlayer';
 import { useSpotify } from './hooks/useSpotify';
 import RetroButton from './components/ui/RetroButton';
@@ -44,6 +45,7 @@ import {
   Calendar as CalendarIcon,
   Tv,
   BookOpen,
+  Flame,
   Terminal,
   Plus,
   ChevronDown,
@@ -85,6 +87,13 @@ const WORKSPACE_VIEWS = [
     subtitle: 'Two-step learned & revised topic mastery.',
     menuHint: 'Academic progress tracker',
     icon: BookOpen,
+  },
+  {
+    id: 'habits',
+    label: 'Habits',
+    subtitle: 'Build daily consistency and track streaks.',
+    menuHint: 'Daily habits, matrix & streaks',
+    icon: Flame,
   },
 ];
 
@@ -1011,6 +1020,13 @@ export default function App() {
             moduleNotes={moduleNotes}
             onOpenClassroom={handleOpenClassroomTopic}
             onClose={() => setActiveDeskTab('workspace')}
+          />
+        )}
+
+        {activeDeskTab === 'habits' && (
+          <HabitDesk
+            onClose={() => setActiveDeskTab('workspace')}
+            authUserId={supabaseUserId}
           />
         )}
       </main>

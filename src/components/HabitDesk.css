@@ -1,0 +1,35 @@
+/* Scoped Habit Desk styles using KAIRO CSS theme variables only */
+
+.kairo-habit-matrix-scroll {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: visible;
+}
+
+.kairo-habit-table {
+  border-collapse: separate;
+  border-spacing: 0;
+  width: max-content;
+  min-width: 100%;
+}
+
+.kairo-habit-sticky-col {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background-color: var(--kairo-elevated);
+  border-right: 2px solid var(--kairo-border-strong);
+}
+
+.kairo-habit-sticky-hdr {
+  position: sticky;
+  left: 0;
+  z-index: 3;
+  background-color: var(--kairo-surface);
+  border-right: 2px solid var(--kairo-border-strong);
+}
+
+.kairo-habit-today-cell {
+  background-color: var(--kairo-today-bg);
+}

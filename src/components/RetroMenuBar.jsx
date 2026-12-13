@@ -35,6 +35,7 @@ const NAV_ITEMS = [
   { id: 'calendar', label: 'Calendar' },
   { id: 'classroom', label: 'Classroom' },
   { id: 'syllabus', label: 'Syllabus' },
+  { id: 'habits', label: 'Habits' },
 ];
 
 export default function RetroMenuBar({
