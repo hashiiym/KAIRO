@@ -39,15 +39,15 @@ export default function HabitModal({ isOpen, onClose, habit, onSave, onDelete })
       <RetroWindow
         title={habit ? 'EDIT HABIT' : 'NEW HABIT'}
         subtitle="DAILY CONSISTENCY"
+        icon="🔥"
         onClose={onClose}
-        className="h-full md:h-auto flex flex-col"
-        bodyClassName="flex-1 overflow-y-auto"
+        className="h-full md:h-auto rounded-none md:rounded-[var(--kairo-radius)] border-0 md:border-2"
       >
         <form onSubmit={handleSubmit} className="space-y-4 font-mono text-xs text-[var(--kairo-fg)]">
           <div>
             <label
               htmlFor="kairo-habit-name"
-              className="block text-[11px] font-semibold text-[var(--kairo-muted)] mb-1"
+              className="block text-[11px] font-semibold text-[var(--kairo-fg)] mb-1"
             >
               Habit Name
             </label>
@@ -60,7 +60,7 @@ export default function HabitModal({ isOpen, onClose, habit, onSave, onDelete })
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="e.g. Deep Study (90m)"
-              className="w-full min-h-[44px] md:min-h-0 border border-[var(--kairo-border-subtle)] focus:border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] px-3 py-2 text-base md:text-xs bg-[var(--kairo-surface)] text-[var(--kairo-fg)] outline-none"
+              className="w-full min-h-[40px] md:min-h-0 border border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] px-3 py-2 text-base md:text-xs bg-[var(--kairo-elevated)] text-[var(--kairo-fg)] outline-none"
             />
           </div>
 
@@ -68,7 +68,7 @@ export default function HabitModal({ isOpen, onClose, habit, onSave, onDelete })
             <div>
               <label
                 htmlFor="kairo-habit-category"
-                className="block text-[11px] font-semibold text-[var(--kairo-muted)] mb-1"
+                className="block text-[11px] font-semibold text-[var(--kairo-fg)] mb-1"
               >
                 Category
               </label>
@@ -76,7 +76,7 @@ export default function HabitModal({ isOpen, onClose, habit, onSave, onDelete })
                 id="kairo-habit-category"
                 value={category}
                 onChange={(e) => setCategory(e.target.value)}
-                className="w-full min-h-[44px] md:min-h-0 border border-[var(--kairo-border-subtle)] focus:border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] px-2.5 py-2 text-base md:text-xs bg-[var(--kairo-surface)] text-[var(--kairo-fg)] outline-none"
+                className="w-full min-h-[40px] md:min-h-0 border border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] px-2.5 py-2 text-base md:text-xs bg-[var(--kairo-elevated)] text-[var(--kairo-fg)] outline-none"
               >
                 {HABIT_CATEGORIES.map((cat) => (
                   <option key={cat} value={cat}>
@@ -89,7 +89,7 @@ export default function HabitModal({ isOpen, onClose, habit, onSave, onDelete })
             <div>
               <label
                 htmlFor="kairo-habit-target"
-                className="block text-[11px] font-semibold text-[var(--kairo-muted)] mb-1"
+                className="block text-[11px] font-semibold text-[var(--kairo-fg)] mb-1"
               >
                 Monthly Target (Days)
               </label>
@@ -100,12 +100,12 @@ export default function HabitModal({ isOpen, onClose, habit, onSave, onDelete })
                 max={31}
                 value={targetPerMonth}
                 onChange={(e) => setTargetPerMonth(e.target.value)}
-                className="w-full min-h-[44px] md:min-h-0 border border-[var(--kairo-border-subtle)] focus:border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] px-2.5 py-2 text-base md:text-xs bg-[var(--kairo-surface)] text-[var(--kairo-fg)] outline-none"
+                className="w-full min-h-[40px] md:min-h-0 border border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] px-2.5 py-2 text-base md:text-xs bg-[var(--kairo-elevated)] text-[var(--kairo-fg)] outline-none"
               />
             </div>
           </div>
 
-          <div className="pt-2 border-t border-[var(--kairo-border-subtle)] flex flex-wrap items-center justify-between gap-2">
+          <div className="pt-3 border-t border-[var(--kairo-border-subtle)] flex flex-wrap items-center justify-between gap-2">
             {habit && onDelete ? (
               <RetroButton
                 type="button"
