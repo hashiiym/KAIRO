@@ -36,7 +36,65 @@ export function mergeScheduledStudyItems(classroomItems = [], syllabusItems = []
     includedSyllabus.push(row);
     result.push({ ...row, calendarSource: 'syllabus', calendarKey: `syllabus:${row.id}` });
   }
-  return result;
+  // Attach each same-day source so one checklist entry can update both records.
+  return result.map(row => {
+    const sourceRows = row.calendarSource === 'classroom'
+      ? [{ table: 'classroom', row }, ...syllabusItems.filter(other =>
+          scheduledDate(other) === scheduledDate(row) && sameTopic(row, other)
+        ).map(other => ({ table: 'syllabus', row: other }))]
+      : syllabusItems.filter(other => scheduledDate(other) === scheduledDate(row) &&
+          (other.id === row.id || sameTopic(row, other)))
+        .map(other => ({ table: 'syllabus', row: other }));
+    const studySources = sourceRows.map(({ table, row: source }) => ({
+      table, id: source.id, user_id: source.user_id,
+      date: scheduledDate(source), completed: Boolean(source.is_learned),
+    }));
+    return { ...row, studySources, is_learned: studySources.every(source => source.completed) };
+  });
+}
+
+export function buildStudyTasks(classroomItems, syllabusItems, ownerId) {
+  if (!ownerId || ownerId === 'anon') return [];
+  const owned = rows => (rows || []).filter(row => row.user_id === ownerId);
+  return mergeScheduledStudyItems(owned(classroomItems), owned(syllabusItems)).map(row => ({
+    ...row,
+    id: 'study:' + row.calendarKey,
+    sourceId: row.id,
+    title: row.topic,
+    date: scheduledDate(row),
+    tag: row.calendarSource === 'classroom' ? '#CLASS' : '#SYLLABUS',
+    notes: [row.subject, row.module_name].filter(Boolean).join(' · '),
+    completed: Boolean(row.is_learned),
+    isStudyTask: true,
+  }));
+}
+
+export async function saveStudyCompletion(client, source, completed) {
+  if (!['syllabus', 'classroom'].includes(source?.table) ||
+      !source.id || !source.user_id || !source.date || typeof completed !== 'boolean') {
+    throw new Error('Invalid study completion request.');
+  }
+  const { data: { user } = {}, error: authError } = await client.auth.getUser();
+  if (authError || !user?.id || user.id !== source.user_id) {
+    throw new Error('Sign in to the owning account to update this topic.');
+  }
+  const { data, error } = await client.from(source.table)
+    .update({ is_learned: completed })
+    .eq('id', source.id)
+    .eq('user_id', user.id)
+    .eq('scheduled_date', source.date)
+    .select('id, user_id, scheduled_date, is_learned')
+    .single();
+  if (error || !data || data.id !== source.id || data.user_id !== user.id ||
+      data.scheduled_date !== source.date || data.is_learned !== completed) {
+    throw new Error(error?.message || 'Topic changed or completion could not be verified.');
+  }
+  return { ...source, completed };
+}
+
+export function applyStudyCompletion(rows, source) {
+  return rows.map(row => row.id === source.id && row.user_id === source.user_id &&
+    scheduledDate(row) === source.date ? { ...row, is_learned: source.completed } : row);
 }
 
 export async function saveSyllabusSchedule(client, itemId, nextDate) {
