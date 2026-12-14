@@ -123,11 +123,11 @@ export function studySourceKind(item) {
   return classroom && syllabus ? 'both' : syllabus ? 'syllabus' : classroom ? 'classroom' : null;
 }
 
-export function studySourceLabel(item, compact = false) {
+export function studySourceLabel(item) {
   const kind = studySourceKind(item);
-  if (kind === 'both') return compact ? '[C/S]' : '[CLASS] [SYLLABUS]';
-  if (kind === 'syllabus') return compact ? '[SYL]' : '[SYLLABUS]';
-  return kind === 'classroom' ? '[CLASS]' : '[STUDY]';
+  if (kind === 'both') return '[C] [S]';
+  if (kind === 'syllabus') return '[S]';
+  return kind === 'classroom' ? '[C]' : '[STUDY]';
 }
 
 export function countStudySources(items) {
