@@ -23,7 +23,7 @@ import Modal from './ui/Modal';
 import RetroWindow from './RetroWindow';
 import RetroButton from './ui/RetroButton';
 
-// Priority weights for sorting: HIGH > [CLASS] > MEDIUM > LOW
+// Priority weights for sorting: HIGH > [C] > MEDIUM > LOW
 export const PRIORITY_WEIGHTS = {
   HIGH: 3,
   MEDIUM: 2,
@@ -452,7 +452,7 @@ export default function CalendarDesk({
                               title={`${studySourceLabel(item)} ${item.subject}: ${item.topic} (Click to open scheduled topic)`}
                             >
                               <span className="shrink-0 bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)] px-1 text-[8px] font-bold rounded-[1px]" title={studySourceLabel(item)}>
-                                {studySourceLabel(item, true)}
+                                {studySourceLabel(item)}
                               </span>
                               <span className="min-w-0 truncate">{item.topic}</span>
                             </button>
@@ -821,7 +821,7 @@ export default function CalendarDesk({
             </RetroButton>
           </div>
 
-          {/* Scheduled [CLASS] Study Topics */}
+          {/* Scheduled [C] Study Topics */}
           {(() => {
             const dayClasses = getItemsForDate(format(selectedDayObj, 'yyyy-MM-dd')).filter(
               (item) => item.isClass
@@ -974,11 +974,11 @@ export default function CalendarDesk({
             <span>Today / High Priority</span>
           </div>
           <div className="flex items-center gap-1.5 flex-wrap">
-            <span className="px-1 bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)] text-[9px] font-bold rounded-[2px]">[CLASS]</span>
+            <span className="px-1 bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)] text-[9px] font-bold rounded-[2px]">[C]</span>
             <span>Classroom</span>
-            <span className="px-1 bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)] text-[9px] font-bold rounded-[2px]">[SYLLABUS]</span>
+            <span className="px-1 bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)] text-[9px] font-bold rounded-[2px]">[S]</span>
             <span>Syllabus</span>
-            <span className="text-[10px] text-[var(--kairo-muted)]">[SYL] = Syllabus · [C/S] = Both</span>
+            <span className="text-[10px] text-[var(--kairo-muted)]">[C] [S] = Shared topic</span>
           </div>
           <div className="flex items-center gap-1.5">
             <span className="px-1 border border-dashed border-[var(--kairo-primary)] text-[9px] rounded-[2px]">
