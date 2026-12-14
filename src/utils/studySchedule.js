@@ -112,3 +112,36 @@ export async function saveSyllabusSchedule(client, itemId, nextDate) {
   }
   return data.scheduled_date ?? null;
 }
+
+/** Keep calendar source labels consistent with Task Desk, even for merged topics. */
+export function studySourceKind(item) {
+  const tables = Array.isArray(item?.studySources) && item.studySources.length
+    ? item.studySources.map(source => source.table)
+    : [item?.calendarSource];
+  const classroom = tables.includes('classroom');
+  const syllabus = tables.includes('syllabus');
+  return classroom && syllabus ? 'both' : syllabus ? 'syllabus' : classroom ? 'classroom' : null;
+}
+
+export function studySourceLabel(item) {
+  const kind = studySourceKind(item);
+  if (kind === 'both') return '[C] [S]';
+  if (kind === 'syllabus') return '[S]';
+  return kind === 'classroom' ? '[C]' : '[STUDY]';
+}
+
+export function countStudySources(items) {
+  const counts = { classroom: 0, syllabus: 0, both: 0, total: 0 };
+  for (const item of items) {
+    const kind = studySourceKind(item);
+    if (!kind) continue;
+    counts[kind]++;
+    counts.total++;
+  }
+  const suffix = counts.both || (counts.classroom && counts.syllabus)
+    ? 'C/S' : counts.classroom ? 'C' : counts.syllabus ? 'S' : '';
+  const title = [counts.classroom && `${counts.classroom} classroom`,
+    counts.syllabus && `${counts.syllabus} syllabus`,
+    counts.both && `${counts.both} shared`].filter(Boolean).join(' · ');
+  return { ...counts, suffix, title };
+}

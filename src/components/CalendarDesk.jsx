@@ -17,13 +17,13 @@ import {
 } from 'date-fns';
 import { sound } from '../utils/audio';
 import { supabase } from '../utils/storage';
-import { mergeScheduledStudyItems } from '../utils/studySchedule';
+import { mergeScheduledStudyItems, studySourceLabel, countStudySources } from '../utils/studySchedule';
 import Tabs from './ui/Tabs';
 import Modal from './ui/Modal';
 import RetroWindow from './RetroWindow';
 import RetroButton from './ui/RetroButton';
 
-// Priority weights for sorting: HIGH > [CLASS] > MEDIUM > LOW
+// Priority weights for sorting: HIGH > [C] > MEDIUM > LOW
 export const PRIORITY_WEIGHTS = {
   HIGH: 3,
   MEDIUM: 2,
@@ -35,6 +35,7 @@ export default function CalendarDesk({
   googleEvents = [],
   classroomItems = null,
   syllabusItems = [],
+  studyTasks = null,
   onOpenClassroomTopic,
   activeView,
   setActiveView,
@@ -49,7 +50,7 @@ export default function CalendarDesk({
   const [selectedDayObj, setSelectedDayObj] = useState(new Date());
   const [overflowModalDate, setOverflowModalDate] = useState(null);
   const [fetchedClassroomItems, setFetchedClassroomItems] = useState(null);
-  const hasClassroomProps = Array.isArray(classroomItems);
+  const hasClassroomProps = Array.isArray(classroomItems) || Array.isArray(studyTasks);
 
   useEffect(() => {
     // App owns and refreshes both curriculum collections. Do not overwrite fresh props
@@ -119,9 +120,11 @@ export default function CalendarDesk({
   }, [hasClassroomProps]);
 
   const scheduledClassroomItems = useMemo(() => {
-    const classes = hasClassroomProps ? classroomItems : fetchedClassroomItems ?? [];
+    // App supplies the same owner-scoped study rows used by Task Desk.
+    if (Array.isArray(studyTasks)) return studyTasks;
+    const classes = Array.isArray(classroomItems) ? classroomItems : fetchedClassroomItems ?? [];
     return mergeScheduledStudyItems(classes, syllabusItems);
-  }, [hasClassroomProps, fetchedClassroomItems, classroomItems, syllabusItems]);
+  }, [studyTasks, fetchedClassroomItems, classroomItems, syllabusItems]);
 
   useEffect(() => {
     if (selectedDate) {
@@ -355,7 +358,7 @@ export default function CalendarDesk({
                 const isToday = isSameDay(day, new Date());
                 const items = getItemsForDate(dateStr);
                 const taskCount = items.filter((i) => i.isTask).length;
-                const classCount = items.filter((i) => i.isClass).length;
+                const studyCounts = countStudySources(items.filter((i) => i.isClass));
                 const gcalCount = items.filter((i) => i.isGCal).length;
                 const hasHighPriority = items.some(
                   (i) => i.isTask && !i.completed && (i.priority || '').toUpperCase() === 'HIGH'
@@ -366,7 +369,7 @@ export default function CalendarDesk({
                     key={idx}
                     onClick={() => handleDayClick(day)}
                     style={isToday ? { backgroundColor: 'var(--kairo-today-bg)' } : undefined}
-                    className={`group min-h-[54px] md:min-h-[96px] p-1 md:p-1.5 flex flex-col justify-between cursor-pointer transition-colors duration-150 ${
+                    className={`group min-w-0 min-h-[54px] md:min-h-[96px] p-1 md:p-1.5 flex flex-col justify-between cursor-pointer transition-colors duration-150 ${
                       isSelected
                         ? 'ring-2 ring-[var(--kairo-primary)] ring-inset bg-[var(--kairo-surface)]'
                         : 'hover:bg-[var(--kairo-surface)]'
@@ -375,7 +378,7 @@ export default function CalendarDesk({
                     {/* Date Header */}
                     <div className="flex items-center justify-center md:justify-between text-[11px] gap-1">
                       <span
-                        className={`w-6 h-6 md:w-5 md:h-5 rounded-[var(--kairo-radius)] flex items-center justify-center font-mono font-bold ${
+                        className={`shrink-0 w-6 h-6 md:w-5 md:h-5 rounded-[var(--kairo-radius)] flex items-center justify-center font-mono font-bold ${
                           isToday
                             ? 'bg-[var(--kairo-accent)] text-[var(--kairo-accent-fg)] border border-[var(--kairo-border-strong)]'
                             : 'text-[var(--kairo-fg)]'
@@ -384,13 +387,13 @@ export default function CalendarDesk({
                         {format(day, 'd')}
                       </span>
 
-                      <div className="hidden md:flex items-center gap-0.5">
-                        {classCount > 0 && (
+                      <div className="hidden md:flex min-w-0 flex-wrap justify-end items-center gap-0.5">
+                        {studyCounts.total > 0 && (
                           <span
                             className="text-[9px] font-mono font-bold bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)] px-1 rounded-[2px] leading-tight"
-                            title={`${classCount} scheduled classes`}
+                            title={`${studyCounts.total} scheduled study topics · ${studyCounts.title}`}
                           >
-                            {classCount}C
+                            {studyCounts.total}{studyCounts.suffix}
                           </span>
                         )}
                         {taskCount > 0 && (
@@ -418,7 +421,7 @@ export default function CalendarDesk({
                         {(hasHighPriority || isToday) && taskCount > 0 && (
                           <span className="w-2 h-2 rounded-full bg-[var(--kairo-accent)] border border-[var(--kairo-border-strong)]" />
                         )}
-                        {(classCount > 0 || gcalCount > 0) && (
+                        {(studyCounts.total > 0 || gcalCount > 0) && (
                           <span className="w-2 h-2 rounded-full bg-[var(--kairo-primary)] border border-[var(--kairo-border-strong)]" />
                         )}
                         {taskCount > 0 && !hasHighPriority && !isToday && (
@@ -441,17 +444,17 @@ export default function CalendarDesk({
                                 onOpenClassroomTopic?.(item);
                               }}
                               style={{ backgroundColor: 'var(--kairo-class-bg)' }}
-                              className={`w-full text-left text-[10px] truncate px-1 py-0.5 border border-[var(--kairo-primary)] rounded-[2px] font-mono leading-tight cursor-pointer transition-colors duration-150 hover:bg-[var(--kairo-primary)] hover:text-[var(--kairo-primary-fg)] ${
+                              className={`w-full min-w-0 flex items-center gap-1 text-left text-[10px] px-1 py-0.5 border border-[var(--kairo-primary)] rounded-[2px] font-mono leading-tight cursor-pointer transition-colors duration-150 hover:bg-[var(--kairo-primary)] hover:text-[var(--kairo-primary-fg)] ${
                                 item.is_learned
                                   ? 'line-through opacity-65 text-[var(--kairo-muted)]'
                                   : 'text-[var(--kairo-fg)] font-semibold'
                               }`}
-                              title={`[CLASS] ${item.subject}: ${item.topic} (Click to open scheduled topic)`}
+                              title={`${studySourceLabel(item)} ${item.subject}: ${item.topic} (Click to open scheduled topic)`}
                             >
-                              <span className="bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)] px-1 mr-1 text-[8px] font-bold rounded-[1px]">
-                                [CLASS]
+                              <span className="shrink-0 bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)] px-1 text-[8px] font-bold rounded-[1px]" title={studySourceLabel(item)}>
+                                {studySourceLabel(item)}
                               </span>
-                              <span>{item.topic}</span>
+                              <span className="min-w-0 truncate">{item.topic}</span>
                             </button>
                           );
                         }
@@ -570,13 +573,13 @@ export default function CalendarDesk({
                             className="w-full min-h-[44px] text-left p-2.5 border border-[var(--kairo-primary)] rounded-[var(--kairo-radius)] flex items-center justify-between gap-2 cursor-pointer"
                           >
                             <div className="min-w-0">
-                              <div className="flex items-center gap-1.5 text-[10px]">
+                              <div className="flex items-center gap-1.5 flex-wrap text-[10px]">
                                 <span className="bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)] px-1.5 py-0.5 rounded-[2px] font-bold">
-                                  [CLASS]
+                                  {studySourceLabel(item)}
                                 </span>
                                 <span className="text-[var(--kairo-muted)] truncate">{item.subject}</span>
                               </div>
-                              <div className="text-xs font-semibold text-[var(--kairo-fg)] mt-1 break-words">
+                              <div className={`text-xs font-semibold text-[var(--kairo-fg)] mt-1 break-words ${item.is_learned ? 'line-through opacity-65' : ''}`}>
                                 {item.topic}
                               </div>
                             </div>
@@ -697,11 +700,11 @@ export default function CalendarDesk({
                               className={`w-full text-left p-2 border border-[var(--kairo-primary)] rounded-[var(--kairo-radius)] text-xs font-mono cursor-pointer hover:bg-[var(--kairo-primary)] hover:text-[var(--kairo-primary-fg)] group transition-colors duration-150 ${
                                 item.is_learned ? 'opacity-70' : ''
                               }`}
-                              title={`Open ${item.subject} → ${item.topic}`}
+                              title={`${studySourceLabel(item)} ${item.subject}: ${item.topic}`}
                             >
-                              <div className="flex items-center justify-between gap-1 mb-0.5">
+                              <div className="flex items-center flex-wrap justify-between gap-1 mb-0.5">
                                 <span className="text-[9px] font-bold bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)] px-1 rounded-[2px] group-hover:bg-[var(--kairo-elevated)] group-hover:text-[var(--kairo-fg)]">
-                                  [CLASS]
+                                  {studySourceLabel(item)}
                                 </span>
                                 {item.is_learned && (
                                   <span className="text-[9px] border border-current px-1 rounded-[2px]">
@@ -818,7 +821,7 @@ export default function CalendarDesk({
             </RetroButton>
           </div>
 
-          {/* Scheduled [CLASS] Study Topics */}
+          {/* Scheduled [C] Study Topics */}
           {(() => {
             const dayClasses = getItemsForDate(format(selectedDayObj, 'yyyy-MM-dd')).filter(
               (item) => item.isClass
@@ -842,9 +845,9 @@ export default function CalendarDesk({
                       className="text-left p-2.5 border border-[var(--kairo-primary)] rounded-[var(--kairo-radius)] hover:bg-[var(--kairo-primary)] hover:text-[var(--kairo-primary-fg)] cursor-pointer flex items-center justify-between gap-2 group transition-colors duration-150"
                     >
                       <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 mb-0.5">
+                        <div className="flex items-center gap-1.5 flex-wrap mb-0.5">
                           <span className="font-mono text-[9px] font-bold bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)] px-1 rounded-[2px] group-hover:bg-[var(--kairo-elevated)] group-hover:text-[var(--kairo-fg)]">
-                            [CLASS]
+                            {studySourceLabel(clsItem)}
                           </span>
                           <span className="text-[10px] opacity-80 truncate">{clsItem.subject}</span>
                         </div>
@@ -970,11 +973,12 @@ export default function CalendarDesk({
             <span className="w-2.5 h-2.5 rounded-[2px] bg-[var(--kairo-accent)] border border-[var(--kairo-border-strong)] inline-block" />
             <span>Today / High Priority</span>
           </div>
-          <div className="flex items-center gap-1.5">
-            <span className="px-1 bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)] text-[9px] font-bold rounded-[2px]">
-              [CLASS]
-            </span>
-            <span>Scheduled Topic</span>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span className="px-1 bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)] text-[9px] font-bold rounded-[2px]">[C]</span>
+            <span>Classroom</span>
+            <span className="px-1 bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)] text-[9px] font-bold rounded-[2px]">[S]</span>
+            <span>Syllabus</span>
+            <span className="text-[10px] text-[var(--kairo-muted)]">[C] [S] = Shared topic</span>
           </div>
           <div className="flex items-center gap-1.5">
             <span className="px-1 border border-dashed border-[var(--kairo-primary)] text-[9px] rounded-[2px]">
@@ -1036,9 +1040,9 @@ export default function CalendarDesk({
                     className="w-full text-left p-2.5 border border-[var(--kairo-primary)] rounded-[var(--kairo-radius)] hover:bg-[var(--kairo-primary)] hover:text-[var(--kairo-primary-fg)] cursor-pointer flex items-center justify-between gap-2 group"
                   >
                     <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 mb-0.5">
+                      <div className="flex items-center gap-1.5 flex-wrap mb-0.5">
                         <span className="text-[9px] font-bold bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)] px-1 rounded-[2px] group-hover:bg-[var(--kairo-elevated)] group-hover:text-[var(--kairo-fg)]">
-                          [CLASS]
+                          {studySourceLabel(item)}
                         </span>
                         <span className="text-[10px] opacity-80 truncate">{item.subject}</span>
                       </div>
