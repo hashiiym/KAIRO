@@ -987,7 +987,8 @@ export default function App() {
                     googleEvents={googleEvents}
                     classroomItems={classroomItems}
                     syllabusItems={syllabusItems}
-                    onOpenClassroomTopic={handleOpenClassroomTopic}
+                    studyTasks={studyTasks}
+                    onOpenClassroomTopic={handleOpenStudyTask}
                     activeView={activeCalendarView}
                     setActiveView={setActiveCalendarView}
                     selectedDate={selectedDate}
@@ -1057,7 +1058,8 @@ export default function App() {
               googleEvents={googleEvents}
               classroomItems={classroomItems}
               syllabusItems={syllabusItems}
-              onOpenClassroomTopic={handleOpenClassroomTopic}
+              studyTasks={studyTasks}
+              onOpenClassroomTopic={handleOpenStudyTask}
               activeView={activeCalendarView}
               setActiveView={setActiveCalendarView}
               selectedDate={selectedDate}
