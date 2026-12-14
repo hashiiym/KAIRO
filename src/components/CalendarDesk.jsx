@@ -17,6 +17,7 @@ import {
 } from 'date-fns';
 import { sound } from '../utils/audio';
 import { supabase } from '../utils/storage';
+import { mergeScheduledStudyItems } from '../utils/studySchedule';
 import Tabs from './ui/Tabs';
 import Modal from './ui/Modal';
 import RetroWindow from './RetroWindow';
@@ -48,8 +49,12 @@ export default function CalendarDesk({
   const [selectedDayObj, setSelectedDayObj] = useState(new Date());
   const [overflowModalDate, setOverflowModalDate] = useState(null);
   const [fetchedClassroomItems, setFetchedClassroomItems] = useState(null);
+  const hasClassroomProps = Array.isArray(classroomItems);
 
   useEffect(() => {
+    // App owns and refreshes both curriculum collections. Do not overwrite fresh props
+    // with a separate fetch that can finish after a schedule update.
+    if (hasClassroomProps) return;
     let isMounted = true;
 
     const loadScheduledClassroom = async () => {
@@ -111,17 +116,12 @@ export default function CalendarDesk({
       window.removeEventListener('retrocal_classroom_updated', handleClassroomUpdated);
       authSubscription?.unsubscribe();
     };
-  }, []);
+  }, [hasClassroomProps]);
 
   const scheduledClassroomItems = useMemo(() => {
-    const source =
-      fetchedClassroomItems !== null
-        ? fetchedClassroomItems
-        : Array.isArray(classroomItems)
-          ? classroomItems
-          : syllabusItems;
-    return (source || []).filter((item) => Boolean(item?.scheduled_date));
-  }, [fetchedClassroomItems, classroomItems, syllabusItems]);
+    const classes = hasClassroomProps ? classroomItems : fetchedClassroomItems ?? [];
+    return mergeScheduledStudyItems(classes, syllabusItems);
+  }, [hasClassroomProps, fetchedClassroomItems, classroomItems, syllabusItems]);
 
   useEffect(() => {
     if (selectedDate) {
@@ -433,7 +433,7 @@ export default function CalendarDesk({
                         if (item.isClass) {
                           return (
                             <button
-                              key={item.id || i}
+                              key={item.calendarKey || item.id || i}
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
@@ -446,7 +446,7 @@ export default function CalendarDesk({
                                   ? 'line-through opacity-65 text-[var(--kairo-muted)]'
                                   : 'text-[var(--kairo-fg)] font-semibold'
                               }`}
-                              title={`[CLASS] ${item.subject}: ${item.topic} (Click to open Classroom)`}
+                              title={`[CLASS] ${item.subject}: ${item.topic} (Click to open scheduled topic)`}
                             >
                               <span className="bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)] px-1 mr-1 text-[8px] font-bold rounded-[1px]">
                                 [CLASS]
@@ -473,7 +473,7 @@ export default function CalendarDesk({
 
                         return (
                           <div
-                            key={item.id || i}
+                            key={item.calendarKey || item.id || i}
                             className={`text-[10px] truncate px-1 py-0.5 border rounded-[2px] font-mono leading-tight ${
                               item.completed
                                 ? 'line-through text-[var(--kairo-muted)] bg-[var(--kairo-surface)] border-[var(--kairo-border-subtle)] opacity-60'
@@ -560,7 +560,7 @@ export default function CalendarDesk({
                       if (item.isClass) {
                         return (
                           <button
-                            key={item.id || idx}
+                            key={item.calendarKey || item.id || idx}
                             type="button"
                             onClick={() => {
                               sound.playClick();
@@ -607,7 +607,7 @@ export default function CalendarDesk({
                       const isHigh = (item.priority || '').toUpperCase() === 'HIGH';
                       return (
                         <div
-                          key={item.id || idx}
+                          key={item.calendarKey || item.id || idx}
                           className={`p-2.5 border rounded-[var(--kairo-radius)] flex items-center justify-between gap-2 ${
                             item.completed
                               ? 'opacity-60 line-through bg-[var(--kairo-surface)] border-[var(--kairo-border-subtle)]'
@@ -687,7 +687,7 @@ export default function CalendarDesk({
                         if (item.isClass) {
                           return (
                             <button
-                              key={item.id || i}
+                              key={item.calendarKey || item.id || i}
                               type="button"
                               onClick={() => {
                                 sound.playClick();
@@ -697,7 +697,7 @@ export default function CalendarDesk({
                               className={`w-full text-left p-2 border border-[var(--kairo-primary)] rounded-[var(--kairo-radius)] text-xs font-mono cursor-pointer hover:bg-[var(--kairo-primary)] hover:text-[var(--kairo-primary-fg)] group transition-colors duration-150 ${
                                 item.is_learned ? 'opacity-70' : ''
                               }`}
-                              title={`Open ${item.subject} → ${item.topic} in Classroom`}
+                              title={`Open ${item.subject} → ${item.topic}`}
                             >
                               <div className="flex items-center justify-between gap-1 mb-0.5">
                                 <span className="text-[9px] font-bold bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)] px-1 rounded-[2px] group-hover:bg-[var(--kairo-elevated)] group-hover:text-[var(--kairo-fg)]">
@@ -725,7 +725,7 @@ export default function CalendarDesk({
 
                         return (
                           <div
-                            key={item.id || i}
+                            key={item.calendarKey || item.id || i}
                             style={
                               item.isGCal ? { backgroundColor: 'var(--kairo-gcal-bg)' } : undefined
                             }
@@ -832,7 +832,7 @@ export default function CalendarDesk({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {dayClasses.map((clsItem, idx) => (
                     <button
-                      key={clsItem.id || idx}
+                      key={clsItem.calendarKey || clsItem.id || idx}
                       type="button"
                       onClick={() => {
                         sound.playClick();
@@ -899,7 +899,7 @@ export default function CalendarDesk({
                         const isHigh = (item.priority || '').toUpperCase() === 'HIGH';
                         return (
                           <div
-                            key={item.id || i}
+                            key={item.calendarKey || item.id || i}
                             style={
                               item.isGCal ? { backgroundColor: 'var(--kairo-gcal-bg)' } : undefined
                             }
@@ -1025,7 +1025,7 @@ export default function CalendarDesk({
               if (item.isClass) {
                 return (
                   <button
-                    key={item.id || idx}
+                    key={item.calendarKey || item.id || idx}
                     type="button"
                     onClick={() => {
                       sound.playClick();
@@ -1069,7 +1069,7 @@ export default function CalendarDesk({
               const isHigh = (item.priority || '').toUpperCase() === 'HIGH';
               return (
                 <div
-                  key={item.id || idx}
+                  key={item.calendarKey || item.id || idx}
                   className={`p-2.5 border rounded-[var(--kairo-radius)] flex items-center justify-between gap-2 ${
                     item.completed
                       ? 'bg-[var(--kairo-surface)] border-[var(--kairo-border-subtle)] opacity-60'

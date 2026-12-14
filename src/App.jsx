@@ -3,6 +3,7 @@ import RetroMenuBar from './components/RetroMenuBar';
 import RetroWindow from './components/RetroWindow';
 import TaskDesk from './components/TaskDesk';
 import CalendarDesk from './components/CalendarDesk';
+import { findMatchingClassroomTopic } from './utils/studySchedule';
 import TaskModal from './components/TaskModal';
 import AuthModal from './components/AuthModal';
 import GoogleSyncModal from './components/GoogleSyncModal';
@@ -404,6 +405,16 @@ export default function App() {
 
   const handleOpenClassroomTopic = (lectureItem) => {
     if (!lectureItem) return;
+    if (lectureItem.calendarSource === 'syllabus') {
+      // Syllabus and Classroom rows have independent IDs and may not both exist.
+      const match = findMatchingClassroomTopic(lectureItem, classroomItems);
+      if (!match) {
+        setClassroomTarget(null);
+        setActiveDeskTab('syllabus');
+        return;
+      }
+      lectureItem = match;
+    }
     setClassroomTarget({
       subject: lectureItem.subject,
       topicId: lectureItem.id,
@@ -921,6 +932,7 @@ export default function App() {
                     tasks={tasks}
                     googleEvents={googleEvents}
                     classroomItems={classroomItems}
+                    syllabusItems={syllabusItems}
                     onOpenClassroomTopic={handleOpenClassroomTopic}
                     activeView={activeCalendarView}
                     setActiveView={setActiveCalendarView}
@@ -987,6 +999,7 @@ export default function App() {
               tasks={tasks}
               googleEvents={googleEvents}
               classroomItems={classroomItems}
+              syllabusItems={syllabusItems}
               onOpenClassroomTopic={handleOpenClassroomTopic}
               activeView={activeCalendarView}
               setActiveView={setActiveCalendarView}
