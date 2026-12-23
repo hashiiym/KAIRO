@@ -5,14 +5,29 @@ import tailwindcss from '@tailwindcss/vite'
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
-  if (env.GROQ_API_KEY && !process.env.GROQ_API_KEY) {
-    process.env.GROQ_API_KEY = env.GROQ_API_KEY
+  for (const key of [
+    'GROQ_API_KEY',
+    'GEMINI_API_KEY',
+    'YOUTUBE_API_KEY',
+    'VITE_SUPABASE_URL',
+    'SUPABASE_URL',
+    'SUPABASE_SERVICE_ROLE_KEY',
+    'GROQ_ECHO_MODEL',
+    'ECHO_MAX_BYTES',
+    'ECHO_MAX_DURATION_SEC',
+    'ECHO_MAX_REQUESTS_PER_MIN',
+  ]) {
+    if (env[key] && !process.env[key]) {
+      process.env[key] = env[key]
+    }
   }
-  if (env.GEMINI_API_KEY && !process.env.GEMINI_API_KEY) {
-    process.env.GEMINI_API_KEY = env.GEMINI_API_KEY
-  }
-  if (env.YOUTUBE_API_KEY && !process.env.YOUTUBE_API_KEY) {
-    process.env.YOUTUBE_API_KEY = env.YOUTUBE_API_KEY
+
+  const API_ROUTES = {
+    '/api/chat': '/api/chat.js',
+    '/api/youtube': '/api/youtube.js',
+    '/api/notes/analyze': '/api/notes/analyze.js',
+    '/api/echo/devices': '/api/echo/devices.js',
+    '/api/echo/transcribe': '/api/echo/transcribe.js',
   }
 
   return {
@@ -24,17 +39,30 @@ export default defineConfig(({ mode }) => {
         configureServer(server) {
           server.middlewares.use(async (req, res, next) => {
             const routePath = req.url ? req.url.split('?')[0] : '';
-            if (routePath === '/api/chat' || routePath === '/api/youtube') {
+            const modPath = API_ROUTES[routePath];
+            if (modPath) {
               try {
-                const modPath = routePath === '/api/youtube' ? '/api/youtube.js' : '/api/chat.js';
                 const { default: handler } = await server.ssrLoadModule(modPath);
-                let body = ''
-                req.on('data', chunk => { body += chunk })
+                const queryString = req.url.includes('?') ? req.url.slice(req.url.indexOf('?') + 1) : '';
+                req.query = Object.fromEntries(new URLSearchParams(queryString).entries());
+
+                const chunks = [];
+                req.on('data', chunk => {
+                  chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+                });
                 req.on('end', async () => {
-                  try {
-                    req.body = body ? JSON.parse(body) : {}
-                  } catch {
-                    req.body = body
+                  const rawBuffer = Buffer.concat(chunks);
+                  req._rawBuffer = rawBuffer;
+                  const ct = String(req.headers['content-type'] || '').toLowerCase();
+                  if (!ct.includes('audio/wav') && !ct.includes('multipart/form-data') && !ct.includes('octet-stream')) {
+                    const text = rawBuffer.toString('utf8');
+                    try {
+                      req.body = text ? JSON.parse(text) : {};
+                    } catch {
+                      req.body = text;
+                    }
+                  } else {
+                    req.body = rawBuffer;
                   }
                   res.status = (code) => {
                     res.statusCode = code

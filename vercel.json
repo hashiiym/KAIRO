@@ -1,4 +1,12 @@
 {
+  "functions": {
+    "api/echo/transcribe.js": {
+      "maxDuration": 30
+    },
+    "api/notes/analyze.js": {
+      "maxDuration": 25
+    }
+  },
   "rewrites": [
     {
       "source": "/spotify-callback",

@@ -22,6 +22,7 @@ import DropdownMenu from './components/ui/DropdownMenu';
 import EmptyState from './components/ui/EmptyState';
 import RetroButton from './components/ui/RetroButton';
 import Tabs from './components/ui/Tabs';
+import TaskPlansView from './components/TaskPlansView';
 
 export const normalizeTag = (t) =>
   t ? (t.startsWith('#') ? t.toUpperCase() : `#${t.toUpperCase()}`) : '#WORK';
@@ -36,6 +37,9 @@ const PRIORITY_ORDER = {
 
 export default function TaskDesk({
   tasks: initialTasks = [],
+  taskSeries = [],
+  onTaskSeriesChange,
+  onNewPlan,
   onImportTasks,
   onUpdateTask,
   onDeleteTask,
@@ -54,6 +58,7 @@ export default function TaskDesk({
   const editHandler = onEditTask || onOpenEdit;
 
   const [tasks, setTasks] = useState(initialTasks || []);
+  const [deskSection, setDeskSection] = useState('tasks'); // 'tasks' | 'plans'
   useEffect(() => {
     setTasks(initialTasks || []);
   }, [initialTasks]);
@@ -405,7 +410,31 @@ export default function TaskDesk({
         </div>
       )}
 
-      {/* Clean Progress Summary */}
+      {/* Subtle Section Toggle between Task List & Task Plans */}
+      <div className="flex items-center justify-between gap-2">
+        <Tabs
+          size="sm"
+          value={deskSection}
+          onChange={setDeskSection}
+          items={[
+            { id: 'tasks', label: `Task List (${stats.pending})` },
+            { id: 'plans', label: `Task Plans (${taskSeries.length})` },
+          ]}
+        />
+      </div>
+
+      {deskSection === 'plans' ? (
+        <TaskPlansView
+          plans={taskSeries}
+          tasks={tasks}
+          onPlansChange={onTaskSeriesChange}
+          onToggleTask={handleToggle}
+          onEditTask={editHandler}
+          onNewPlan={onNewPlan}
+        />
+      ) : (
+        <>
+          {/* Clean Progress Summary */}
       <div className="border border-[var(--kairo-border-subtle)] bg-[var(--kairo-elevated)] rounded-[var(--kairo-radius)] p-3">
         <ProgressBar
           value={stats.percentage}
@@ -639,6 +668,8 @@ export default function TaskDesk({
           </div>
         )}
       </div>
+        </>
+      )}
     </div>
   );
 }

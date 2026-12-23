@@ -16,6 +16,7 @@ import PowerNapOverlay from './PowerNapOverlay';
 import CourseDesk from './CourseDesk';
 import HabitDesk from './components/HabitDesk';
 import SpotifyMiniPlayer from './components/SpotifyMiniPlayer';
+import QuickNotesWindow from './components/QuickNotesWindow';
 import { useSpotify } from './hooks/useSpotify';
 import RetroButton from './components/ui/RetroButton';
 import { storage, supabase } from './utils/storage';
@@ -40,17 +41,27 @@ import {
   applyThemePreferences,
 } from './utils/theme';
 import {
+  loadTaskSeries,
+  readCachedTaskSeries,
+  createTaskSeriesWithTasks,
+  applySeriesScopedEdit,
+} from './utils/taskSeries';
+import { buildTaskPrefillFromNote } from './utils/notes';
+import {
   LayoutGrid,
   CheckSquare,
   Calendar as CalendarIcon,
   Tv,
   BookOpen,
   Flame,
+  FileText,
   Terminal,
   Plus,
   ChevronDown,
   Check,
 } from 'lucide-react';
+
+const NotesDesk = React.lazy(() => import('./components/NotesDesk'));
 
 const WORKSPACE_VIEWS = [
   {
@@ -95,6 +106,13 @@ const WORKSPACE_VIEWS = [
     menuHint: 'Daily habits, matrix & streaks',
     icon: Flame,
   },
+  {
+    id: 'notes',
+    label: 'Notes Desk',
+    subtitle: 'Manual notes, Quick Notes & KAIRO Echo transcripts.',
+    menuHint: 'Unified notes & Echo devices',
+    icon: FileText,
+  },
 ];
 
 export default function App() {
@@ -138,7 +156,9 @@ export default function App() {
   // Modals state
   const [isTaskModalOpen, setIsTaskModalOpen] = useState(false);
   const [editingTask, setEditingTask] = useState(null);
+  const [taskModalPrefill, setTaskModalPrefill] = useState(null);
   const [modalDefaultTime, setModalDefaultTime] = useState('10:00');
+  const [taskSeries, setTaskSeries] = useState(() => readCachedTaskSeries('anon'));
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [isGoogleSyncModalOpen, setIsGoogleSyncModalOpen] = useState(false);
   const [isApiGuideModalOpen, setIsApiGuideModalOpen] = useState(false);
@@ -159,6 +179,9 @@ export default function App() {
   });
   const [isMusicOpen, setIsMusicOpen] = useState(false);
   const [isMusicMinimized, setIsMusicMinimized] = useState(false);
+  const [isQuickNotesOpen, setIsQuickNotesOpen] = useState(false);
+  const [isQuickNotesMinimized, setIsQuickNotesMinimized] = useState(false);
+  const [selectedNoteId, setSelectedNoteId] = useState(null);
   const [supabaseUserId, setSupabaseUserId] = useState('anon');
   const [isSupabaseAuthReady, setIsSupabaseAuthReady] = useState(() => !supabase);
 
@@ -283,10 +306,18 @@ export default function App() {
     }
   };
 
+  const loadTaskSeriesList = async () => {
+    const res = await loadTaskSeries();
+    if (Array.isArray(res?.series)) {
+      setTaskSeries(res.series);
+    }
+  };
+
   const loadAllCurriculum = () => {
     loadCurriculumData('syllabus', 'retrocal_syllabus_v1', setSyllabusItems);
     loadCurriculumData('classroom', 'retrocal_classroom_v1', setClassroomItems);
     loadModuleNotes();
+    loadTaskSeriesList();
   };
 
   useEffect(() => {
@@ -337,6 +368,7 @@ export default function App() {
           setSupabaseUserId('anon');
           clearLocalModuleNotesCache();
           setModuleNotes([]);
+          setTaskSeries(readCachedTaskSeries('anon'));
           try {
             localStorage.removeItem('retrocal_syllabus_v1');
             localStorage.removeItem('retrocal_classroom_v1');
@@ -438,27 +470,104 @@ export default function App() {
   const handleImportTasks = (newTasks) => storage.addTasks(newTasks);
 
   const handleOpenEditTask = (task) => {
+    setTaskModalPrefill(null);
     setEditingTask(task);
     setIsTaskModalOpen(true);
   };
 
   const handleOpenNewTask = () => {
     sound.playClick();
+    setTaskModalPrefill(null);
     setEditingTask(null);
     setModalDefaultTime('10:00');
+    setIsTaskModalOpen(true);
+  };
+
+  const handleOpenNewPlan = () => {
+    sound.playClick();
+    setEditingTask(null);
+    setModalDefaultTime('10:00');
+    setTaskModalPrefill({ initialMode: 'sequence' });
     setIsTaskModalOpen(true);
   };
 
   const handleQuickAddTaskOnDate = (dateStr, timeStr = '10:00') => {
     setSelectedDate(dateStr);
     setModalDefaultTime(timeStr);
+    setTaskModalPrefill(null);
     setEditingTask(null);
     setIsTaskModalOpen(true);
   };
 
+  const handleConvertNoteToTask = (noteRecord) => {
+    if (!noteRecord) return;
+    sound.playClick();
+    setEditingTask(null);
+    setModalDefaultTime('10:00');
+    setTaskModalPrefill(buildTaskPrefillFromNote(noteRecord));
+    setIsTaskModalOpen(true);
+  };
+
+  const handleCreateExtractedTasks = async (extractedItems = [], sourceNote = null, asPlan = false) => {
+    if (!Array.isArray(extractedItems) || extractedItems.length === 0) return;
+
+    if (asPlan) {
+      setEditingTask(null);
+      setTaskModalPrefill({
+        initialMode: 'sequence',
+        title: sourceNote?.title || 'Action Plan from Note',
+        notes: sourceNote?.content || '',
+        source_note_id: sourceNote?.id || null,
+        steps: extractedItems.map((item) => item.title).filter(Boolean),
+      });
+      setIsTaskModalOpen(true);
+      return;
+    }
+
+    const prepared = extractedItems.map((item) => ({
+      title: String(item.title || '').trim() || 'Follow up',
+      date: item.date && /^\d{4}-\d{2}-\d{2}$/.test(item.date) ? item.date : selectedDate,
+      time: item.time && /^\d{2}:\d{2}$/.test(item.time) ? item.time : '10:00',
+      priority: ['HIGH', 'MEDIUM', 'LOW'].includes(item.priority) ? item.priority : 'MEDIUM',
+      tag: String(item.tag || sourceNote?.category || 'WORK').toUpperCase(),
+      notes: item.notes || (sourceNote?.title ? `From note: ${sourceNote.title}` : ''),
+      reminder: '15m',
+      completed: false,
+      source_note_id: sourceNote?.id || null,
+    }));
+
+    await storage.addTasks(prepared);
+    sound.playComplete();
+    setGlobalStatusBanner({
+      isError: false,
+      message: `Created ${prepared.length} task${prepared.length > 1 ? 's' : ''} from note.`,
+    });
+    setTimeout(() => setGlobalStatusBanner(''), 4000);
+  };
+
   const handleSaveModalTask = async (taskData) => {
-    if (editingTask) return await storage.updateTask(editingTask.id, taskData);
-    return await storage.addTask(taskData);
+    if (taskData?.mode === 'recurring' || taskData?.mode === 'sequence') {
+      const { series } = await createTaskSeriesWithTasks(
+        taskData.series,
+        taskData.occurrences
+      );
+      setTaskSeries((prev) => [series, ...prev.filter((s) => s.id !== series.id)]);
+      return series;
+    }
+
+    const cleanUpdates = { ...taskData };
+    const editScope = cleanUpdates._editScope || 'single';
+    delete cleanUpdates.mode;
+    delete cleanUpdates._editScope;
+
+    if (editingTask) {
+      if (editingTask.series_id && editScope !== 'single') {
+        return await applySeriesScopedEdit(editingTask, cleanUpdates, editScope, tasks);
+      }
+      return await storage.updateTask(editingTask.id, cleanUpdates);
+    }
+
+    return await storage.addTask(cleanUpdates);
   };
 
   // Shared File Menu Data Handlers (Tasks, Syllabus, Classroom)
@@ -618,6 +727,11 @@ export default function App() {
           setIsMusicMinimized(false);
         }}
         isMusicOpen={isMusicOpen}
+        onToggleQuickNotes={() => {
+          setIsQuickNotesOpen((prev) => !prev);
+          setIsQuickNotesMinimized(false);
+        }}
+        isQuickNotesOpen={isQuickNotesOpen}
         theme={theme}
         onThemeChange={setTheme}
         density={density}
@@ -651,6 +765,30 @@ export default function App() {
           isNapOpen
         }
         spotify={spotify}
+      />
+
+      {/* Persistent Floating Quick Notes Utility */}
+      <QuickNotesWindow
+        isOpen={isQuickNotesOpen}
+        isMinimized={isQuickNotesMinimized}
+        onMinimizeToggle={() => setIsQuickNotesMinimized((prev) => !prev)}
+        onClose={() => setIsQuickNotesOpen(false)}
+        onOpenNotesDesk={(noteId) => {
+          if (noteId) setSelectedNoteId(noteId);
+          setActiveDeskTab('notes');
+        }}
+        onConvertNoteToTask={handleConvertNoteToTask}
+        authUserId={supabaseUserId}
+        yieldBehindModal={
+          isTaskModalOpen ||
+          isAuthModalOpen ||
+          isGoogleSyncModalOpen ||
+          isApiGuideModalOpen ||
+          isHelpModalOpen ||
+          Boolean(currentAlert) ||
+          isChatOpen ||
+          isNapOpen
+        }
       />
 
       {/* Main Workstation Container */}
@@ -870,6 +1008,9 @@ export default function App() {
                 >
                   <TaskDesk
                     tasks={tasks}
+                    taskSeries={taskSeries}
+                    onTaskSeriesChange={setTaskSeries}
+                    onNewPlan={handleOpenNewPlan}
                     onImportTasks={handleImportTasks}
                     onUpdateTask={handleUpdateTask}
                     onDeleteTask={handleDeleteTask}
@@ -955,6 +1096,9 @@ export default function App() {
           >
             <TaskDesk
               tasks={tasks}
+              taskSeries={taskSeries}
+              onTaskSeriesChange={setTaskSeries}
+              onNewPlan={handleOpenNewPlan}
               onImportTasks={handleImportTasks}
               onUpdateTask={handleUpdateTask}
               onDeleteTask={handleDeleteTask}
@@ -1029,6 +1173,25 @@ export default function App() {
             authUserId={supabaseUserId}
           />
         )}
+
+        {activeDeskTab === 'notes' && (
+          <React.Suspense
+            fallback={
+              <div className="p-8 text-center font-mono text-xs text-[var(--kairo-muted)] border-2 border-[var(--kairo-border-strong)] bg-[var(--kairo-surface)]">
+                Loading Notes Desk...
+              </div>
+            }
+          >
+            <NotesDesk
+              onClose={() => setActiveDeskTab('workspace')}
+              authUserId={supabaseUserId}
+              onConvertNoteToTask={handleConvertNoteToTask}
+              onCreateExtractedTasks={handleCreateExtractedTasks}
+              onOpenPlanFromNote={(note) => handleCreateExtractedTasks([], note, true)}
+              selectedNoteIdExternal={selectedNoteId}
+            />
+          </React.Suspense>
+        )}
       </main>
 
       {/* Restrained Brand Footer */}
@@ -1061,11 +1224,16 @@ export default function App() {
       {/* Modals & Overlays */}
       <TaskModal
         isOpen={isTaskModalOpen}
-        onClose={() => setIsTaskModalOpen(false)}
+        onClose={() => {
+          setIsTaskModalOpen(false);
+          setTaskModalPrefill(null);
+        }}
         task={editingTask}
         onSave={handleSaveModalTask}
         defaultDate={selectedDate}
         defaultTime={modalDefaultTime}
+        existingTasks={tasks}
+        prefill={taskModalPrefill}
       />
 
       <AuthModal
