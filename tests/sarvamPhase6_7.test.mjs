@@ -188,16 +188,17 @@ test('Phase 6/7 STT validator rejects empty/oversize audio and inspects WAV head
 test('Phase 8 architectural contracts: KAI runs 100% locally, reduced-motion is supported, Echo disabled, Vercel functions <= 12', () => {
   const kaiDir = path.join(ROOT_DIR, 'src', 'components', 'kai');
   const kaiSvg = fs.readFileSync(path.join(kaiDir, 'KaiCompanionSvg.jsx'), 'utf8');
+  const kaiPrefsSrc = fs.readFileSync(path.join(ROOT_DIR, 'src', 'utils', 'kaiPreferences.js'), 'utf8');
   const kaiFloating = fs.readFileSync(path.join(kaiDir, 'KaiFloatingCompanion.jsx'), 'utf8');
   const kaiCss = fs.readFileSync(path.join(kaiDir, 'kaiAnimations.css'), 'utf8');
 
   // Zero network calls inside KAI animation/companion files
-  assert.equal(/\bfetch\s*\(|sarvam\.ai/i.test(kaiSvg + kaiFloating), false);
+  assert.equal(/\bfetch\s*\(|sarvam\.ai/i.test(kaiSvg + kaiFloating + kaiPrefsSrc), false);
 
   // Preserves KAI-01 visual tokens & reduced-motion media query
   assert.ok(kaiCss.includes('prefers-reduced-motion: reduce'));
   assert.ok(kaiSvg.includes('#F3701E'));
-  assert.ok(kaiSvg.includes('#4B607F') || kaiSvg.includes('#506687'));
+  assert.ok((kaiSvg + kaiPrefsSrc).includes('#4B607F') || (kaiSvg + kaiPrefsSrc).includes('#506687'));
   assert.ok(fs.existsSync(path.join(ROOT_DIR, 'docs', 'hackathon', 'references', 'kai-01-reference.png')));
 
   // Count serverless HTTP endpoints under api/ (files starting with _ are helper modules, not functions)

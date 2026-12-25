@@ -18,6 +18,7 @@ import QuickNotesWindow from './components/QuickNotesWindow';
 import KaiFloatingCompanion from './components/kai/KaiFloatingCompanion';
 import { useSpotify } from './hooks/useSpotify';
 import { useSharedKairoChat } from './utils/chatStore';
+import { loadKaiPreferences, saveKaiPreferences } from './utils/kaiPreferences';
 import RetroButton from './components/ui/RetroButton';
 import { storage, supabase } from './utils/storage';
 import { notifications } from './utils/notifications';
@@ -65,6 +66,7 @@ const NotesDesk = React.lazy(() => import('./components/NotesDesk'));
 const CourseDesk = React.lazy(() => import('./CourseDesk'));
 const HabitDesk = React.lazy(() => import('./components/HabitDesk'));
 const ChatDesk = React.lazy(() => import('./ChatDesk'));
+const KaiStudioModal = React.lazy(() => import('./components/kai/KaiStudioModal'));
 
 const WORKSPACE_VIEWS = [
   {
@@ -185,21 +187,24 @@ export default function App() {
   const [isMusicMinimized, setIsMusicMinimized] = useState(false);
   const [isQuickNotesOpen, setIsQuickNotesOpen] = useState(false);
   const [isQuickNotesMinimized, setIsQuickNotesMinimized] = useState(false);
-  const [isKaiVisible, setIsKaiVisible] = useState(() => {
-    try {
-      return localStorage.getItem('kairo_kai_visible_v1') !== 'false';
-    } catch {
-      return true;
-    }
-  });
-  useEffect(() => {
-    try {
-      localStorage.setItem('kairo_kai_visible_v1', String(isKaiVisible));
-    } catch {}
-  }, [isKaiVisible]);
+  const [isKaiStudioOpen, setIsKaiStudioOpen] = useState(false);
   const [selectedNoteId, setSelectedNoteId] = useState(null);
   const [supabaseUserId, setSupabaseUserId] = useState('anon');
   const [isSupabaseAuthReady, setIsSupabaseAuthReady] = useState(() => !supabase);
+  const [kaiPrefs, setKaiPrefs] = useState(() => loadKaiPreferences('anon'));
+
+  useEffect(() => {
+    setKaiPrefs(loadKaiPreferences(supabaseUserId));
+  }, [supabaseUserId]);
+
+  const updateKaiPrefs = (nextPrefsOrUpdater) => {
+    setKaiPrefs((prev) => {
+      const nextRaw =
+        typeof nextPrefsOrUpdater === 'function' ? nextPrefsOrUpdater(prev) : nextPrefsOrUpdater;
+      return saveKaiPreferences(supabaseUserId, nextRaw);
+    });
+  };
+  const isKaiVisible = Boolean(kaiPrefs.visible);
 
   // Shared Syllabus (`syllabus` table) & Classroom (`classroom` table) state
   const [syllabusItems, setSyllabusItems] = useState(() => {
@@ -831,8 +836,9 @@ export default function App() {
           setIsQuickNotesMinimized(false);
         }}
         isQuickNotesOpen={isQuickNotesOpen}
-        onToggleKai={() => setIsKaiVisible((prev) => !prev)}
+        onToggleKai={() => updateKaiPrefs((prev) => ({ ...prev, visible: !prev.visible }))}
         isKaiVisible={isKaiVisible}
+        onOpenKaiStudio={() => setIsKaiStudioOpen(true)}
         theme={theme}
         onThemeChange={setTheme}
         density={density}
@@ -1434,6 +1440,7 @@ export default function App() {
             onClose={() => setIsChatOpen(false)}
             setTasks={setTasks}
             chatState={sharedChat}
+            kaiPreferences={kaiPrefs}
             onOpenClassroomSubject={(subj) => {
               setClassroomTarget({ subject: subj, nonce: Date.now() });
               setActiveDeskTab('classroom');
@@ -1448,11 +1455,25 @@ export default function App() {
         onStatusChange={setNapStatus}
       />
 
-      {/* Phase 6 Persistent Floating KAI-01 Learning Companion (Shared chatStore) */}
+      {isKaiStudioOpen && (
+        <React.Suspense fallback={null}>
+          <KaiStudioModal
+            isOpen={isKaiStudioOpen}
+            onClose={() => setIsKaiStudioOpen(false)}
+            savedPreferences={kaiPrefs}
+            onApply={(next) => updateKaiPrefs(next)}
+          />
+        </React.Suspense>
+      )}
+
+      {/* Phase 6 & 7 Persistent Personalized Floating KAI-01 Companion (Shared chatStore) */}
       <KaiFloatingCompanion
         chatState={sharedChat}
+        authUserId={supabaseUserId}
+        preferences={kaiPrefs}
         isVisible={isKaiVisible}
-        onHide={() => setIsKaiVisible(false)}
+        onHide={() => updateKaiPrefs((prev) => ({ ...prev, visible: false }))}
+        onOpenStudio={() => setIsKaiStudioOpen(true)}
         onExpandFullChat={() => setIsChatOpen(true)}
         isPomodoroRunning={isPomodoroRunning}
         isAnyModalOpen={
@@ -1463,6 +1484,7 @@ export default function App() {
           isHelpModalOpen ||
           Boolean(currentAlert) ||
           isChatOpen ||
+          isKaiStudioOpen ||
           isNapOpen
         }
       />

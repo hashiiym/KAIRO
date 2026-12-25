@@ -14,18 +14,24 @@ import {
   Focus,
   Check,
   FileText,
+  SlidersHorizontal,
 } from 'lucide-react';
 import KaiCompanionSvg from './KaiCompanionSvg';
 import { useVoiceRecorder } from '../../hooks/useVoiceRecorder';
 import { sound } from '../../utils/audio';
+import {
+  DEFAULT_KAI_PREFERENCES,
+  KAI_MOVEMENT_PERSONALITIES,
+  clampKaiPosition,
+  computeKaiHomePosition,
+  computeKaiRenderedSize,
+  getKaiPosStorageKey,
+} from '../../utils/kaiPreferences';
 
-const POS_STORAGE_KEY = 'kairo_kai_pos_v1';
-const WIDGET_SIZE = 74;
-
-function readSavedPos() {
+function readAccountSavedPos(authUserId) {
   try {
     if (typeof localStorage === 'undefined') return null;
-    const raw = localStorage.getItem(POS_STORAGE_KEY);
+    const raw = localStorage.getItem(getKaiPosStorageKey(authUserId));
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (Number.isFinite(parsed?.x) && Number.isFinite(parsed?.y)) {
@@ -35,38 +41,27 @@ function readSavedPos() {
   return null;
 }
 
-function getDefaultBottomRightPos() {
-  if (typeof window === 'undefined') return { x: 24, y: 24 };
-  const isMobile = window.innerWidth < 768;
-  return {
-    x: Math.max(12, window.innerWidth - WIDGET_SIZE - (isMobile ? 12 : 24)),
-    y: Math.max(68, window.innerHeight - WIDGET_SIZE - (isMobile ? 14 : 24)),
-  };
-}
-
-function clampToViewport(pos) {
-  if (typeof window === 'undefined') return pos;
-  const maxX = Math.max(12, window.innerWidth - WIDGET_SIZE - 12);
-  const maxY = Math.max(64, window.innerHeight - WIDGET_SIZE - 14);
-  return {
-    x: Math.max(12, Math.min(maxX, Math.round(pos.x))),
-    y: Math.max(64, Math.min(maxY, Math.round(pos.y))),
-  };
-}
-
 /**
  * Floating KAI-01 companion with pointer dragging, viewport clamping, safe autonomous
- * roaming on desktop, reduced-motion support, and a shared compact contextual chat
- * synchronized seamlessly with ChatDesk.
+ * roaming on desktop, reduced-motion support, customizable appearance/behavior,
+ * shared hover-bridge toolbar, and compact contextual chat synchronized with ChatDesk.
  */
 export default function KaiFloatingCompanion({
   chatState,
+  authUserId = 'anon',
+  preferences = DEFAULT_KAI_PREFERENCES,
   isVisible = true,
   onHide,
+  onOpenStudio,
   onExpandFullChat,
   isAnyModalOpen = false,
   isPomodoroRunning = false,
 }) {
+  const prefs = preferences || DEFAULT_KAI_PREFERENCES;
+  const personality =
+    KAI_MOVEMENT_PERSONALITIES[prefs.movementPersonality] ||
+    KAI_MOVEMENT_PERSONALITIES.balanced;
+
   const {
     mode,
     switchMode,
@@ -89,18 +84,42 @@ export default function KaiFloatingCompanion({
 
   const [isCompactOpen, setIsCompactOpen] = useState(false);
   const [isHovered, setIsHovered] = useState(false);
-  const [isRoaming, setIsRoaming] = useState(true);
+  const [isFocusInside, setIsFocusInside] = useState(false);
+  const [roamingPaused, setRoamingPaused] = useState(false);
   const [isFocusMode, setIsFocusMode] = useState(false);
   const [isResting, setIsResting] = useState(false);
+  const [playfulCurious, setPlayfulCurious] = useState(false);
   const [isUserTyping, setIsUserTyping] = useState(false);
   const [eyeOffset, setEyeOffset] = useState({ x: 0, y: 0 });
   const [compactInput, setCompactInput] = useState('');
+  const [viewportDims, setViewportDims] = useState(() =>
+    typeof window === 'undefined'
+      ? { width: 1280, height: 840 }
+      : { width: window.innerWidth, height: window.innerHeight }
+  );
   const [reducedMotion, setReducedMotion] = useState(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return false;
     return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   });
 
-  const [pos, setPos] = useState(() => clampToViewport(readSavedPos() || getDefaultBottomRightPos()));
+  const widgetSize = computeKaiRenderedSize(prefs.sizePct, viewportDims.width);
+  const effectiveRoaming = Boolean(prefs.roamingEnabled) && !roamingPaused && !reducedMotion;
+
+  const [pos, setPos] = useState(() => {
+    const w = typeof window === 'undefined' ? 1280 : window.innerWidth;
+    const h = typeof window === 'undefined' ? 840 : window.innerHeight;
+    const size = computeKaiRenderedSize(prefs.sizePct, w);
+    const saved = readAccountSavedPos(authUserId);
+    const base =
+      saved ||
+      computeKaiHomePosition({
+        homePosition: prefs.homePosition,
+        widgetSize: size,
+        viewportWidth: w,
+        viewportHeight: h,
+      });
+    return clampKaiPosition(base, size, w, h);
+  });
   const [isDragging, setIsDragging] = useState(false);
   const [isResizing, setIsResizing] = useState(false);
 
@@ -111,8 +130,11 @@ export default function KaiFloatingCompanion({
 
   const dragStartRef = useRef(null);
   const suppressNextClickRef = useRef(false);
+  const hideToolbarTimerRef = useRef(null);
   const lastActivityRef = useRef(Date.now());
   const messagesEndRef = useRef(null);
+  const prevHomePosRef = useRef(prefs.homePosition);
+  const prevAccountRef = useRef(authUserId);
 
   const voiceRecorder = useVoiceRecorder({
     onActivityChange: (s) => setVoiceActivityState?.(s),
@@ -120,6 +142,73 @@ export default function KaiFloatingCompanion({
       transcribeVoiceBlob?.({ blob, mimeType });
     },
   });
+
+  const scheduleToolbarHide = useCallback(() => {
+    if (hideToolbarTimerRef.current) clearTimeout(hideToolbarTimerRef.current);
+    hideToolbarTimerRef.current = setTimeout(() => {
+      setIsHovered(false);
+    }, 320);
+  }, []);
+
+  const cancelToolbarHide = useCallback(() => {
+    if (hideToolbarTimerRef.current) {
+      clearTimeout(hideToolbarTimerRef.current);
+      hideToolbarTimerRef.current = null;
+    }
+    setIsHovered(true);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (hideToolbarTimerRef.current) clearTimeout(hideToolbarTimerRef.current);
+    };
+  }, []);
+
+  // Reload account-scoped saved position cleanly when account changes
+  useEffect(() => {
+    if (prevAccountRef.current === authUserId) return;
+    prevAccountRef.current = authUserId;
+    const w = typeof window === 'undefined' ? 1280 : window.innerWidth;
+    const h = typeof window === 'undefined' ? 840 : window.innerHeight;
+    const size = computeKaiRenderedSize(prefs.sizePct, w);
+    const saved = readAccountSavedPos(authUserId);
+    const base =
+      saved ||
+      computeKaiHomePosition({
+        homePosition: prefs.homePosition,
+        widgetSize: size,
+        viewportWidth: w,
+        viewportHeight: h,
+      });
+    setPos(clampKaiPosition(base, size, w, h));
+    setIsCompactOpen(false);
+  }, [authUserId, prefs.homePosition, prefs.sizePct]);
+
+  // Move to updated home position whenever user changes Default Home Position in KAI Studio
+  useEffect(() => {
+    if (prevHomePosRef.current === prefs.homePosition) return;
+    prevHomePosRef.current = prefs.homePosition;
+    const w = typeof window === 'undefined' ? 1280 : window.innerWidth;
+    const h = typeof window === 'undefined' ? 840 : window.innerHeight;
+    const nextHome = computeKaiHomePosition({
+      homePosition: prefs.homePosition,
+      widgetSize,
+      viewportWidth: w,
+      viewportHeight: h,
+    });
+    const clamped = clampKaiPosition(nextHome, widgetSize, w, h);
+    setPos(clamped);
+    try {
+      localStorage.setItem(getKaiPosStorageKey(authUserId), JSON.stringify(clamped));
+    } catch {}
+  }, [prefs.homePosition, widgetSize, authUserId]);
+
+  // Clamp coordinates cleanly when widget size changes in KAI Studio
+  useEffect(() => {
+    const w = typeof window === 'undefined' ? 1280 : window.innerWidth;
+    const h = typeof window === 'undefined' ? 840 : window.innerHeight;
+    setPos((prev) => clampKaiPosition(prev, widgetSize, w, h));
+  }, [widgetSize]);
 
   // Track prefers-reduced-motion dynamically
   useEffect(() => {
@@ -136,11 +225,22 @@ export default function KaiFloatingCompanion({
     let timer = null;
     const handleResize = () => {
       setIsResizing(true);
-      const isNowMobile = window.innerWidth < 768;
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      setViewportDims({ width: w, height: h });
+      const nextSize = computeKaiRenderedSize(prefs.sizePct, w);
+      const isNowMobile = w < 768;
       if (isNowMobile || wasMobileRef.current) {
-        setPos(getDefaultBottomRightPos());
+        setPos(
+          computeKaiHomePosition({
+            homePosition: prefs.homePosition,
+            widgetSize: nextSize,
+            viewportWidth: w,
+            viewportHeight: h,
+          })
+        );
       } else {
-        setPos((prev) => clampToViewport(prev));
+        setPos((prev) => clampKaiPosition(prev, nextSize, w, h));
       }
       wasMobileRef.current = isNowMobile;
       if (timer) clearTimeout(timer);
@@ -151,7 +251,7 @@ export default function KaiFloatingCompanion({
       window.removeEventListener('resize', handleResize);
       if (timer) clearTimeout(timer);
     };
-  }, []);
+  }, [prefs.sizePct, prefs.homePosition]);
 
   // Pause roaming while user types in any input or textarea on the page
   useEffect(() => {
@@ -183,7 +283,7 @@ export default function KaiFloatingCompanion({
     };
   }, []);
 
-  // Local resting/sleeping check after ~45s inactivity (zero API calls)
+  // Local resting/sleeping check calibrated to selected movement personality (0 API calls)
   useEffect(() => {
     const iv = setInterval(() => {
       if (
@@ -191,24 +291,27 @@ export default function KaiFloatingCompanion({
         !isHovered &&
         !isDragging &&
         !isLoading &&
-        Date.now() - lastActivityRef.current > 45_000
+        Date.now() - lastActivityRef.current > personality.restTimeoutMs
       ) {
         setIsResting(true);
       }
     }, 5000);
     return () => clearInterval(iv);
-  }, [isCompactOpen, isHovered, isDragging, isLoading]);
+  }, [isCompactOpen, isHovered, isDragging, isLoading, personality.restTimeoutMs]);
 
-  // Smooth local cursor-following eyes (throttled for performance)
+  // Smooth local cursor-following eyes (respects cursorFollowEyes setting & reduced motion)
   useEffect(() => {
-    if (!isVisible || reducedMotion || isFocusMode || isResting) return;
+    if (!isVisible || reducedMotion || !prefs.cursorFollowEyes || isFocusMode || isResting) {
+      setEyeOffset({ x: 0, y: 0 });
+      return;
+    }
     let frame = 0;
     const handleMove = (e) => {
       if (frame) return;
       frame = requestAnimationFrame(() => {
         frame = 0;
-        const cx = posRef.current.x + WIDGET_SIZE / 2;
-        const cy = posRef.current.y + WIDGET_SIZE / 2;
+        const cx = posRef.current.x + widgetSize / 2;
+        const cy = posRef.current.y + widgetSize / 2;
         const dx = (e.clientX - cx) / 140;
         const dy = (e.clientY - cy) / 140;
         setEyeOffset({
@@ -222,21 +325,20 @@ export default function KaiFloatingCompanion({
       if (frame) cancelAnimationFrame(frame);
       window.removeEventListener('pointermove', handleMove);
     };
-  }, [isVisible, reducedMotion, isFocusMode, isResting]);
+  }, [isVisible, reducedMotion, prefs.cursorFollowEyes, isFocusMode, isResting, widgetSize]);
 
-  // Autonomous desktop roaming between safe viewport margin anchors (avoids center modals/forms)
+  // Autonomous desktop roaming between safe viewport margin anchors (personality-paced, 0 AI calls)
   useEffect(() => {
     if (
       !isVisible ||
-      !isRoaming ||
+      !effectiveRoaming ||
       isCompactOpen ||
       isDragging ||
       isHovered ||
       isUserTyping ||
       isAnyModalOpen ||
       isFocusMode ||
-      isPomodoroRunning ||
-      reducedMotion
+      isPomodoroRunning
     ) {
       return;
     }
@@ -246,10 +348,10 @@ export default function KaiFloatingCompanion({
       const vw = window.innerWidth;
       const vh = window.innerHeight;
       const safeAnchors = [
-        { x: vw - WIDGET_SIZE - 24, y: vh - WIDGET_SIZE - 24 }, // Bottom-right home
-        { x: vw - WIDGET_SIZE - 24, y: Math.round(vh * 0.56) }, // Right margin mid
-        { x: 20, y: vh - WIDGET_SIZE - 24 }, // Bottom-left safe edge
-        { x: vw - WIDGET_SIZE - 28, y: 110 }, // Top-right below header
+        { x: vw - widgetSize - 24, y: vh - widgetSize - 24 }, // Bottom-right home
+        { x: vw - widgetSize - 24, y: Math.round(vh * 0.56) }, // Right margin mid
+        { x: 20, y: vh - widgetSize - 24 }, // Bottom-left safe edge
+        { x: vw - widgetSize - 28, y: 110 }, // Top-right below header
       ];
       const curr = posRef.current;
       const candidates = safeAnchors.filter(
@@ -257,13 +359,17 @@ export default function KaiFloatingCompanion({
       );
       if (candidates.length === 0) return;
       const pick = candidates[Math.floor(Math.random() * candidates.length)];
-      setPos(clampToViewport(pick));
-    }, 9500);
+      setPos(clampKaiPosition(pick, widgetSize, vw, vh));
+      if (Math.random() < personality.curiousGlanceChance) {
+        setPlayfulCurious(true);
+        setTimeout(() => setPlayfulCurious(false), 1800);
+      }
+    }, personality.roamIntervalMs);
 
     return () => clearInterval(timer);
   }, [
     isVisible,
-    isRoaming,
+    effectiveRoaming,
     isCompactOpen,
     isDragging,
     isHovered,
@@ -271,7 +377,9 @@ export default function KaiFloatingCompanion({
     isAnyModalOpen,
     isFocusMode,
     isPomodoroRunning,
-    reducedMotion,
+    widgetSize,
+    personality.roamIntervalMs,
+    personality.curiousGlanceChance,
   ]);
 
   useEffect(() => {
@@ -288,13 +396,20 @@ export default function KaiFloatingCompanion({
   }, [isAnyModalOpen, isCompactOpen]);
 
   const handleResetHome = useCallback(() => {
-    const home = getDefaultBottomRightPos();
+    const w = typeof window === 'undefined' ? 1280 : window.innerWidth;
+    const h = typeof window === 'undefined' ? 840 : window.innerHeight;
+    const home = computeKaiHomePosition({
+      homePosition: prefs.homePosition,
+      widgetSize,
+      viewportWidth: w,
+      viewportHeight: h,
+    });
     setPos(home);
     try {
-      localStorage.setItem(POS_STORAGE_KEY, JSON.stringify(home));
+      localStorage.setItem(getKaiPosStorageKey(authUserId), JSON.stringify(home));
     } catch {}
     sound.playClick?.();
-  }, []);
+  }, [prefs.homePosition, widgetSize, authUserId]);
 
   if (!isVisible) return null;
 
@@ -304,7 +419,7 @@ export default function KaiFloatingCompanion({
       ? kaiState
       : isFocusMode || isPomodoroRunning
         ? 'focus'
-        : isHovered && !isCompactOpen
+        : (isHovered && !isCompactOpen) || playfulCurious
           ? 'curious'
           : isResting
             ? 'sleeping'
@@ -333,10 +448,12 @@ export default function KaiFloatingCompanion({
     if (!drag.moved && Math.hypot(dx, dy) >= 6) {
       drag.moved = true;
       setIsDragging(true);
-      setIsRoaming(false); // respect manual user repositioning
+      setRoamingPaused(true); // respect manual user repositioning
     }
     if (drag.moved) {
-      setPos(clampToViewport({ x: drag.startX + dx, y: drag.startY + dy }));
+      const w = typeof window === 'undefined' ? 1280 : window.innerWidth;
+      const h = typeof window === 'undefined' ? 840 : window.innerHeight;
+      setPos(clampKaiPosition({ x: drag.startX + dx, y: drag.startY + dy }, widgetSize, w, h));
     }
   };
 
@@ -351,7 +468,7 @@ export default function KaiFloatingCompanion({
       }, 100);
       setIsDragging(false);
       try {
-        localStorage.setItem(POS_STORAGE_KEY, JSON.stringify(posRef.current));
+        localStorage.setItem(getKaiPosStorageKey(authUserId), JSON.stringify(posRef.current));
       } catch {}
     }
   };
@@ -366,22 +483,24 @@ export default function KaiFloatingCompanion({
 
   const handleKeyDown = (e) => {
     const step = 24;
+    const w = typeof window === 'undefined' ? 1280 : window.innerWidth;
+    const h = typeof window === 'undefined' ? 840 : window.innerHeight;
     if (e.key === 'ArrowLeft') {
       e.preventDefault();
-      setIsRoaming(false);
-      setPos((p) => clampToViewport({ x: p.x - step, y: p.y }));
+      setRoamingPaused(true);
+      setPos((p) => clampKaiPosition({ x: p.x - step, y: p.y }, widgetSize, w, h));
     } else if (e.key === 'ArrowRight') {
       e.preventDefault();
-      setIsRoaming(false);
-      setPos((p) => clampToViewport({ x: p.x + step, y: p.y }));
+      setRoamingPaused(true);
+      setPos((p) => clampKaiPosition({ x: p.x + step, y: p.y }, widgetSize, w, h));
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
-      setIsRoaming(false);
-      setPos((p) => clampToViewport({ x: p.x, y: p.y - step }));
+      setRoamingPaused(true);
+      setPos((p) => clampKaiPosition({ x: p.x, y: p.y - step }, widgetSize, w, h));
     } else if (e.key === 'ArrowDown') {
       e.preventDefault();
-      setIsRoaming(false);
-      setPos((p) => clampToViewport({ x: p.x, y: p.y + step }));
+      setRoamingPaused(true);
+      setPos((p) => clampKaiPosition({ x: p.x, y: p.y + step }, widgetSize, w, h));
     } else if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
       sound.playClick?.();
@@ -415,7 +534,7 @@ export default function KaiFloatingCompanion({
           12,
           Math.min(
             window.innerWidth - desktopPanelWidth - 12,
-            pos.x > window.innerWidth / 2 ? pos.x - desktopPanelWidth + WIDGET_SIZE : pos.x
+            pos.x > window.innerWidth / 2 ? pos.x - desktopPanelWidth + widgetSize : pos.x
           )
         )
       : 16;
@@ -425,81 +544,140 @@ export default function KaiFloatingCompanion({
           56,
           Math.min(
             window.innerHeight - desktopPanelHeight - 16,
-            pos.y > desktopPanelHeight + 20 ? pos.y - desktopPanelHeight - 8 : pos.y + WIDGET_SIZE + 8
+            pos.y > desktopPanelHeight + 20 ? pos.y - desktopPanelHeight - 8 : pos.y + widgetSize + 8
           )
         )
       : 80;
 
+  const toolbarVisible = (isHovered || isFocusInside || isCompactOpen) && !isDragging;
+  const toolbarBelow = pos.y < 126;
+  const toolbarAlignClass =
+    pos.x < 96
+      ? 'left-0'
+      : typeof window !== 'undefined' && pos.x > window.innerWidth - 180
+        ? 'right-0'
+        : 'left-1/2 -translate-x-1/2';
+
+  const toolbarSurfaceClass =
+    prefs.toolbarStyle === 'solid'
+      ? 'bg-[var(--kairo-surface)] border-[var(--kairo-border-strong)] shadow-[var(--kairo-shadow-sm)]'
+      : prefs.toolbarStyle === 'subtle'
+        ? 'bg-[var(--kairo-surface)]/70 backdrop-blur-sm border-[var(--kairo-border-subtle)] shadow-sm'
+        : 'bg-[var(--kairo-elevated)]/85 backdrop-blur-md border-[var(--kairo-border-strong)] shadow-[var(--kairo-shadow-sm)]';
+
   return (
     <>
-      {/* Floating KAI-01 Mascot Trigger (z-30 yields behind modals z-50) */}
+      {/* Shared interaction container wrapping KAI & hover-bridge toolbar (z-30 behind modals z-50) */}
       <div
         data-testid="kai-floating-companion"
         style={{
           transform: `translate3d(${pos.x}px, ${pos.y}px, 0)`,
+          width: `${widgetSize}px`,
+          height: `${widgetSize}px`,
           transition:
             isDragging || isResizing || reducedMotion
               ? 'none'
-              : 'transform 1.8s cubic-bezier(0.22, 1, 0.36, 1)',
+              : `transform ${personality.transitionDurationSec}s cubic-bezier(0.22, 1, 0.36, 1)`,
         }}
-        onMouseEnter={() => setIsHovered(true)}
-        onMouseLeave={() => setIsHovered(false)}
+        onMouseEnter={cancelToolbarHide}
+        onMouseLeave={scheduleToolbarHide}
+        onFocusCapture={() => {
+          cancelToolbarHide();
+          setIsFocusInside(true);
+        }}
+        onBlurCapture={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget)) {
+            setIsFocusInside(false);
+            scheduleToolbarHide();
+          }
+        }}
         className={`fixed top-0 left-0 z-30 select-none touch-none ${
           isAnyModalOpen ? 'opacity-25 pointer-events-none' : 'opacity-100'
         }`}
       >
-        {/* Subtle micro action pill on hover */}
-        {(isHovered || isCompactOpen) && !isDragging && (
-          <div className="hidden md:flex items-center gap-1 absolute -top-7 left-1/2 -translate-x-1/2 bg-[#1B1B1B] border border-[#4B607F] rounded-[2px] px-1.5 py-0.5 shadow-[2px_2px_0px_#0D0D0D] whitespace-nowrap text-[9px] font-mono text-[#F7F0E8]">
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setIsFocusMode((v) => !v);
-                sound.playClick?.();
-              }}
-              title={isFocusMode ? 'Exit Focus Mode' : 'Focus Mode'}
-              className={`p-0.5 rounded-[2px] cursor-pointer ${
-                isFocusMode ? 'text-[#F3701E]' : 'hover:text-[#F3701E]'
-              }`}
+        {/* Seamless hover-bridge + theme-aware frosted-glass action toolbar */}
+        {toolbarVisible && (
+          <div
+            data-testid="kai-hover-toolbar"
+            onMouseEnter={cancelToolbarHide}
+            onMouseLeave={scheduleToolbarHide}
+            className={`hidden md:flex absolute ${toolbarAlignClass} ${
+              toolbarBelow ? 'top-full pt-1.5' : 'bottom-full pb-1.5'
+            } z-40`}
+          >
+            <div
+              className={`flex items-center gap-1 border rounded-[var(--kairo-radius)] px-1.5 py-1 whitespace-nowrap font-mono text-[10px] text-[var(--kairo-fg)] transition-opacity duration-150 ${toolbarSurfaceClass}`}
             >
-              <Focus className="w-3 h-3" />
-            </button>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setIsRoaming((r) => !r);
-                sound.playClick?.();
-              }}
-              title={isRoaming ? 'Pause Roaming' : 'Resume Roaming'}
-              className="p-0.5 hover:text-[#F3701E] cursor-pointer"
-            >
-              {isRoaming ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
-            </button>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                handleResetHome();
-              }}
-              title="Return Home"
-              className="p-0.5 hover:text-[#F3701E] cursor-pointer"
-            >
-              <Home className="w-3 h-3" />
-            </button>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                setIsCompactOpen(false);
-                onHide?.();
-              }}
-              title="Hide KAI (reopen in View menu)"
-              className="p-0.5 hover:text-[#F97066] cursor-pointer"
-            >
-              <EyeOff className="w-3 h-3" />
-            </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setIsFocusMode((v) => !v);
+                  sound.playClick?.();
+                }}
+                title={isFocusMode ? 'Exit Focus Mode' : 'Focus Mode'}
+                aria-label={isFocusMode ? 'Exit Focus Mode' : 'Focus Mode'}
+                className={`p-1 min-h-[26px] min-w-[26px] flex items-center justify-center rounded-[2px] cursor-pointer transition-colors ${
+                  isFocusMode ? 'text-[#F3701E]' : 'hover:text-[#F3701E] hover:bg-[var(--kairo-surface)]/60'
+                }`}
+              >
+                <Focus className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setRoamingPaused((r) => !r);
+                  sound.playClick?.();
+                }}
+                title={effectiveRoaming ? 'Pause Roaming' : 'Resume Roaming'}
+                aria-label={effectiveRoaming ? 'Pause Roaming' : 'Resume Roaming'}
+                className="p-1 min-h-[26px] min-w-[26px] flex items-center justify-center rounded-[2px] hover:text-[#F3701E] hover:bg-[var(--kairo-surface)]/60 cursor-pointer transition-colors"
+              >
+                {effectiveRoaming ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleResetHome();
+                }}
+                title="Return Home"
+                aria-label="Return Home"
+                className="p-1 min-h-[26px] min-w-[26px] flex items-center justify-center rounded-[2px] hover:text-[#F3701E] hover:bg-[var(--kairo-surface)]/60 cursor-pointer transition-colors"
+              >
+                <Home className="w-3.5 h-3.5" />
+              </button>
+              {onOpenStudio && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    sound.playClick?.();
+                    setIsCompactOpen(false);
+                    onOpenStudio();
+                  }}
+                  title="Customize KAI Studio"
+                  aria-label="Customize KAI Studio"
+                  className="p-1 min-h-[26px] min-w-[26px] flex items-center justify-center rounded-[2px] hover:text-[#F3701E] hover:bg-[var(--kairo-surface)]/60 cursor-pointer transition-colors"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setIsCompactOpen(false);
+                  onHide?.();
+                }}
+                title="Hide KAI (reopen in View menu)"
+                aria-label="Hide KAI"
+                className="p-1 min-h-[26px] min-w-[26px] flex items-center justify-center rounded-[2px] hover:text-[#F97066] hover:bg-[var(--kairo-surface)]/60 cursor-pointer transition-colors"
+              >
+                <EyeOff className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
         )}
 
@@ -513,14 +691,16 @@ export default function KaiFloatingCompanion({
           onPointerUp={handlePointerUp}
           onClick={handleTriggerClick}
           onKeyDown={handleKeyDown}
-          className={`cursor-grab active:cursor-grabbing focus:outline-none rounded-full transition-transform ${
+          style={{ width: `${widgetSize}px`, height: `${widgetSize}px` }}
+          className={`flex items-center justify-center cursor-grab active:cursor-grabbing focus:outline-none rounded-full transition-transform ${
             isCompactOpen ? 'scale-105' : ''
           }`}
         >
           <KaiCompanionSvg
             expression={effectiveExpression}
             eyeOffset={eyeOffset}
-            size={WIDGET_SIZE}
+            size={widgetSize}
+            preferences={prefs}
             reducedMotion={reducedMotion}
           />
         </div>
@@ -550,6 +730,7 @@ export default function KaiFloatingCompanion({
               <KaiCompanionSvg
                 expression={effectiveExpression}
                 size={28}
+                preferences={prefs}
                 reducedMotion={reducedMotion}
               />
               <div className="min-w-0">
@@ -565,12 +746,27 @@ export default function KaiFloatingCompanion({
                   sound.playClick?.();
                   switchMode?.(mode === 'coach' ? 'general' : 'coach');
                 }}
-                className="px-1.5 py-0.5 border border-white/40 bg-[#1B1B1B]/40 hover:bg-[#1B1B1B] rounded-[2px] text-[9px] cursor-pointer flex items-center gap-1"
+                className="min-h-[32px] md:min-h-0 px-1.5 py-0.5 border border-white/40 bg-[#1B1B1B]/40 hover:bg-[#1B1B1B] rounded-[2px] text-[9px] cursor-pointer flex items-center gap-1"
                 title="Switch Coach vs KAIRO AI"
               >
                 <Sparkles className="w-2.5 h-2.5 text-[#F3701E]" />
                 <span>{mode === 'coach' ? 'COACH' : 'AI'}</span>
               </button>
+              {onOpenStudio && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    sound.playClick?.();
+                    setIsCompactOpen(false);
+                    onOpenStudio();
+                  }}
+                  title="Customize KAI Studio"
+                  aria-label="Open KAI Studio"
+                  className="min-h-[32px] min-w-[32px] md:min-h-0 md:min-w-0 p-1.5 md:p-1 flex items-center justify-center border border-white/40 bg-[#1B1B1B]/40 hover:bg-[#F3701E] hover:text-[#1B1B1B] rounded-[2px] cursor-pointer"
+                >
+                  <SlidersHorizontal className="w-3 h-3" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {

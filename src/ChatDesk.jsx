@@ -30,6 +30,7 @@ import DocExtractionPreviewModal from './components/DocExtractionPreviewModal';
 import LearningPlanPreviewCard from './components/LearningPlanPreviewCard';
 import KaiCompanionSvg from './components/kai/KaiCompanionSvg';
 import ProgressBar from './components/ui/ProgressBar';
+import { DEFAULT_KAI_PREFERENCES } from './utils/kaiPreferences';
 import { formatBytesCompact, CLIENT_MAX_PDF_PAGES } from './utils/pdfClient';
 
 function renderInlineTokens(text, keyPrefix = 'inl') {
@@ -628,7 +629,13 @@ function InteractiveQuizCard({
   );
 }
 
-export default function ChatDesk({ isOpen, onClose, chatState = null, onOpenClassroomSubject = null }) {
+export default function ChatDesk({
+  isOpen,
+  onClose,
+  chatState = null,
+  onOpenClassroomSubject = null,
+  kaiPreferences = DEFAULT_KAI_PREFERENCES,
+}) {
   // Fallback standalone shared hook when mounted directly without App chatState prop
   const fallbackStore = useSharedKairoChat();
   const store = chatState || fallbackStore;
@@ -836,7 +843,11 @@ export default function ChatDesk({ isOpen, onClose, chatState = null, onOpenClas
         <div className="border-b border-[#3A3A3A] bg-[#1B1B1B] text-[#F7F0E8] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 select-none">
           <div className="flex items-center gap-2.5 min-w-0">
             {mode === 'coach' ? (
-              <KaiCompanionSvg expression={kaiState || 'idle'} size={32} />
+              <KaiCompanionSvg
+                expression={kaiState || 'idle'}
+                size={32}
+                preferences={kaiPreferences}
+              />
             ) : (
               <KairoLogo size={22} />
             )}

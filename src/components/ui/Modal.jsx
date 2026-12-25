@@ -6,6 +6,7 @@ const MD_MAX_WIDTH_MAP = {
   'max-w-lg': 'md:max-w-lg',
   'max-w-xl': 'md:max-w-xl',
   'max-w-2xl': 'md:max-w-2xl',
+  'max-w-3xl': 'md:max-w-3xl',
 };
 
 export default function Modal({
