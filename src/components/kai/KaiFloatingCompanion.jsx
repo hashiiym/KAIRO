@@ -102,6 +102,7 @@ export default function KaiFloatingCompanion({
 
   const [pos, setPos] = useState(() => clampToViewport(readSavedPos() || getDefaultBottomRightPos()));
   const [isDragging, setIsDragging] = useState(false);
+  const [isResizing, setIsResizing] = useState(false);
 
   const posRef = useRef(pos);
   useEffect(() => {
@@ -129,17 +130,27 @@ export default function KaiFloatingCompanion({
     return () => mq.removeEventListener?.('change', onChange);
   }, []);
 
-  // Clamp coordinates cleanly on browser resize
+  // Clamp coordinates immediately on browser resize so KAI never lingers offscreen or stranded in left column
+  const wasMobileRef = useRef(typeof window !== 'undefined' ? window.innerWidth < 768 : false);
   useEffect(() => {
+    let timer = null;
     const handleResize = () => {
-      if (window.innerWidth < 768) {
+      setIsResizing(true);
+      const isNowMobile = window.innerWidth < 768;
+      if (isNowMobile || wasMobileRef.current) {
         setPos(getDefaultBottomRightPos());
       } else {
         setPos((prev) => clampToViewport(prev));
       }
+      wasMobileRef.current = isNowMobile;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => setIsResizing(false), 120);
     };
     window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
+    return () => {
+      window.removeEventListener('resize', handleResize);
+      if (timer) clearTimeout(timer);
+    };
   }, []);
 
   // Pause roaming while user types in any input or textarea on the page
@@ -427,7 +438,7 @@ export default function KaiFloatingCompanion({
         style={{
           transform: `translate3d(${pos.x}px, ${pos.y}px, 0)`,
           transition:
-            isDragging || reducedMotion
+            isDragging || isResizing || reducedMotion
               ? 'none'
               : 'transform 1.8s cubic-bezier(0.22, 1, 0.36, 1)',
         }}

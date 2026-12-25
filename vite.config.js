@@ -115,6 +115,23 @@ export default defineConfig(({ mode }) => {
         }
       }
     ],
+    build: {
+      rolldownOptions: {
+        output: {
+          manualChunks(id) {
+            if (!id.includes('node_modules')) return undefined
+            if (id.includes('react-dom') || /[\\/]react[\\/]/.test(id) || id.includes('scheduler')) {
+              return 'vendor-react'
+            }
+            if (id.includes('@supabase')) return 'vendor-supabase'
+            if (id.includes('lucide-react')) return 'vendor-icons'
+            if (id.includes('pdf-lib') || id.includes('pako') || id.includes('@pdf-lib')) return 'vendor-pdf'
+            if (id.includes('date-fns')) return 'vendor-date'
+            return undefined
+          },
+        },
+      },
+    },
   }
 })
 

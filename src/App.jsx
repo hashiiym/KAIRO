@@ -12,10 +12,7 @@ import RetroAlertModal from './components/RetroAlertModal';
 import HelpModal from './components/HelpModal';
 import RetroPomodoro from './RetroPomodoro';
 import SyllabusDesk, { INITIAL_SYLLABUS } from './SyllabusDesk';
-import ChatDesk from './ChatDesk';
 import PowerNapOverlay from './PowerNapOverlay';
-import CourseDesk from './CourseDesk';
-import HabitDesk from './components/HabitDesk';
 import SpotifyMiniPlayer from './components/SpotifyMiniPlayer';
 import QuickNotesWindow from './components/QuickNotesWindow';
 import KaiFloatingCompanion from './components/kai/KaiFloatingCompanion';
@@ -65,6 +62,9 @@ import {
 } from 'lucide-react';
 
 const NotesDesk = React.lazy(() => import('./components/NotesDesk'));
+const CourseDesk = React.lazy(() => import('./CourseDesk'));
+const HabitDesk = React.lazy(() => import('./components/HabitDesk'));
+const ChatDesk = React.lazy(() => import('./ChatDesk'));
 
 const WORKSPACE_VIEWS = [
   {
@@ -1280,23 +1280,31 @@ export default function App() {
         )}
 
         {activeDeskTab === 'classroom' && (
-          <CourseDesk
-            onClose={() => setActiveDeskTab('workspace')}
-            classroomItems={classroomItems}
-            onClassroomChange={handleClassroomChange}
-            moduleNotes={moduleNotes}
-            targetTopic={classroomTarget}
-            onAskKaiLecture={({ subject, moduleName, topic }) => {
-              sharedChat.switchMode('coach');
-              if (subject) {
-                sharedChat.updateLearningProfile({ subject });
-              }
-              setIsChatOpen(true);
-              sharedChat.sendMessage(
-                `Help me understand the Classroom lecture "${topic}" (${subject}${moduleName ? ` · ${moduleName}` : ''}) clearly with a short example.`
-              );
-            }}
-          />
+          <React.Suspense
+            fallback={
+              <div className="p-8 text-center font-mono text-xs text-[var(--kairo-muted)] border-2 border-[var(--kairo-border-strong)] bg-[var(--kairo-surface)]">
+                Loading Classroom...
+              </div>
+            }
+          >
+            <CourseDesk
+              onClose={() => setActiveDeskTab('workspace')}
+              classroomItems={classroomItems}
+              onClassroomChange={handleClassroomChange}
+              moduleNotes={moduleNotes}
+              targetTopic={classroomTarget}
+              onAskKaiLecture={({ subject, moduleName, topic }) => {
+                sharedChat.switchMode('coach');
+                if (subject) {
+                  sharedChat.updateLearningProfile({ subject });
+                }
+                setIsChatOpen(true);
+                sharedChat.sendMessage(
+                  `Help me understand the Classroom lecture "${topic}" (${subject}${moduleName ? ` · ${moduleName}` : ''}) clearly with a short example.`
+                );
+              }}
+            />
+          </React.Suspense>
         )}
 
         {activeDeskTab === 'syllabus' && (
@@ -1311,10 +1319,18 @@ export default function App() {
         )}
 
         {activeDeskTab === 'habits' && (
-          <HabitDesk
-            onClose={() => setActiveDeskTab('workspace')}
-            authUserId={supabaseUserId}
-          />
+          <React.Suspense
+            fallback={
+              <div className="p-8 text-center font-mono text-xs text-[var(--kairo-muted)] border-2 border-[var(--kairo-border-strong)] bg-[var(--kairo-surface)]">
+                Loading Habit Desk...
+              </div>
+            }
+          >
+            <HabitDesk
+              onClose={() => setActiveDeskTab('workspace')}
+              authUserId={supabaseUserId}
+            />
+          </React.Suspense>
         )}
 
         {activeDeskTab === 'notes' && (
@@ -1411,16 +1427,20 @@ export default function App() {
         }}
       />
 
-      <ChatDesk
-        isOpen={isChatOpen}
-        onClose={() => setIsChatOpen(false)}
-        setTasks={setTasks}
-        chatState={sharedChat}
-        onOpenClassroomSubject={(subj) => {
-          setClassroomTarget({ subject: subj, nonce: Date.now() });
-          setActiveDeskTab('classroom');
-        }}
-      />
+      {isChatOpen && (
+        <React.Suspense fallback={null}>
+          <ChatDesk
+            isOpen={isChatOpen}
+            onClose={() => setIsChatOpen(false)}
+            setTasks={setTasks}
+            chatState={sharedChat}
+            onOpenClassroomSubject={(subj) => {
+              setClassroomTarget({ subject: subj, nonce: Date.now() });
+              setActiveDeskTab('classroom');
+            }}
+          />
+        </React.Suspense>
+      )}
 
       <PowerNapOverlay
         isOpen={isNapOpen}
