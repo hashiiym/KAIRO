@@ -28,6 +28,7 @@ import {
 import KairoLogo from './components/ui/KairoLogo';
 import DocExtractionPreviewModal from './components/DocExtractionPreviewModal';
 import LearningPlanPreviewCard from './components/LearningPlanPreviewCard';
+import KaiCompanionSvg from './components/kai/KaiCompanionSvg';
 import ProgressBar from './components/ui/ProgressBar';
 import { formatBytesCompact, CLIENT_MAX_PDF_PAGES } from './utils/pdfClient';
 
@@ -585,9 +586,9 @@ function InteractiveQuizCard({
         </div>
       ) : (
         <div className="space-y-2 border-t border-[#3A3A3A] pt-2">
-          <p className="font-sans text-xs text-[#E8D8C9] leading-relaxed">
-            {evaluation.feedback}
-          </p>
+          <div className="font-sans text-xs text-[#E8D8C9] leading-relaxed">
+            {renderInlineTokens(evaluation.feedback, `${messageId}-fb`)}
+          </div>
           {Array.isArray(evaluation.weakConcepts) && evaluation.weakConcepts.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-[10px] text-[#F3701E] font-bold">WEAK CONCEPTS:</span>
@@ -834,7 +835,11 @@ export default function ChatDesk({ isOpen, onClose, chatState = null, onOpenClas
         {/* Terminal Header Bar */}
         <div className="border-b border-[#3A3A3A] bg-[#1B1B1B] text-[#F7F0E8] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 select-none">
           <div className="flex items-center gap-2.5 min-w-0">
-            <KairoLogo size={22} />
+            {mode === 'coach' ? (
+              <KaiCompanionSvg expression={kaiState || 'idle'} size={32} />
+            ) : (
+              <KairoLogo size={22} />
+            )}
             <span className="font-pixel text-xs sm:text-sm tracking-wider font-bold text-[#F7F0E8] truncate">
               {mode === 'coach' ? 'KAI // SKILL COACH' : 'KAIRO AI // TERMINAL'}
             </span>

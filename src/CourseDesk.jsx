@@ -18,6 +18,7 @@ import {
   PanelLeftOpen,
   Maximize2,
   Minimize2,
+  Sparkles,
 } from 'lucide-react';
 import { format, addDays, parseISO } from 'date-fns';
 import confetti from 'canvas-confetti';
@@ -130,6 +131,7 @@ export default function CourseDesk({
   onSyllabusChange,
   moduleNotes: externalModuleNotes,
   targetTopic,
+  onAskKaiLecture,
 }) {
   const providedItems = externalClassroomItems ?? externalSyllabusItems;
   const onItemsChange = onClassroomChange ?? onSyllabusChange;
@@ -1162,6 +1164,23 @@ export default function CourseDesk({
               <span>Auto-Schedule</span>
             </RetroButton>
           </div>
+          {onAskKaiLecture && activeTopic && (
+            <RetroButton
+              variant="accent"
+              size="xs"
+              onClick={() =>
+                onAskKaiLecture({
+                  subject: activeTopic.subject,
+                  moduleName: activeTopic.module_name,
+                  topic: activeTopic.topic,
+                })
+              }
+              title="Ask KAI Skill Coach about this lecture"
+            >
+              <Sparkles className="w-3 h-3" />
+              <span className="hidden sm:inline">Ask KAI</span>
+            </RetroButton>
+          )}
           <RetroButton variant="secondary" size="xs" onClick={handleBackToLobby}>
             <ArrowLeft className="w-3 h-3" />
             <span>Lobby</span>

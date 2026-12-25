@@ -24,6 +24,7 @@ import {
   Music,
   StickyNote,
   Check,
+  Sparkles,
 } from 'lucide-react';
 import { sound } from '../utils/audio';
 import { supabase, signInWithGoogle, signOut } from '../utils/storage';
@@ -66,6 +67,8 @@ export default function RetroMenuBar({
   isMusicOpen,
   onToggleQuickNotes,
   isQuickNotesOpen,
+  onToggleKai,
+  isKaiVisible = true,
   theme,
   onThemeChange,
   density,
@@ -580,6 +583,26 @@ export default function RetroMenuBar({
                   {isQuickNotesOpen && (
                     <span className="text-[10px] font-bold px-1.5 py-0.5 bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)] rounded-[2px]">
                       OPEN
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    sound.playClick();
+                    onToggleKai?.();
+                    closeMenus();
+                  }}
+                  className="w-full text-left px-3 py-1.5 hover:bg-[var(--kairo-primary)] hover:text-[var(--kairo-primary-fg)] flex items-center justify-between gap-2 cursor-pointer"
+                >
+                  <span className="flex items-center gap-2">
+                    <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                    <span>KAI Companion</span>
+                  </span>
+                  {isKaiVisible && (
+                    <span className="text-[10px] font-bold px-1.5 py-0.5 bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)] rounded-[2px]">
+                      ON
                     </span>
                   )}
                 </button>

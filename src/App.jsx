@@ -18,6 +18,7 @@ import CourseDesk from './CourseDesk';
 import HabitDesk from './components/HabitDesk';
 import SpotifyMiniPlayer from './components/SpotifyMiniPlayer';
 import QuickNotesWindow from './components/QuickNotesWindow';
+import KaiFloatingCompanion from './components/kai/KaiFloatingCompanion';
 import { useSpotify } from './hooks/useSpotify';
 import { useSharedKairoChat } from './utils/chatStore';
 import RetroButton from './components/ui/RetroButton';
@@ -184,6 +185,18 @@ export default function App() {
   const [isMusicMinimized, setIsMusicMinimized] = useState(false);
   const [isQuickNotesOpen, setIsQuickNotesOpen] = useState(false);
   const [isQuickNotesMinimized, setIsQuickNotesMinimized] = useState(false);
+  const [isKaiVisible, setIsKaiVisible] = useState(() => {
+    try {
+      return localStorage.getItem('kairo_kai_visible_v1') !== 'false';
+    } catch {
+      return true;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem('kairo_kai_visible_v1', String(isKaiVisible));
+    } catch {}
+  }, [isKaiVisible]);
   const [selectedNoteId, setSelectedNoteId] = useState(null);
   const [supabaseUserId, setSupabaseUserId] = useState('anon');
   const [isSupabaseAuthReady, setIsSupabaseAuthReady] = useState(() => !supabase);
@@ -818,6 +831,8 @@ export default function App() {
           setIsQuickNotesMinimized(false);
         }}
         isQuickNotesOpen={isQuickNotesOpen}
+        onToggleKai={() => setIsKaiVisible((prev) => !prev)}
+        isKaiVisible={isKaiVisible}
         theme={theme}
         onThemeChange={setTheme}
         density={density}
@@ -1271,6 +1286,16 @@ export default function App() {
             onClassroomChange={handleClassroomChange}
             moduleNotes={moduleNotes}
             targetTopic={classroomTarget}
+            onAskKaiLecture={({ subject, moduleName, topic }) => {
+              sharedChat.switchMode('coach');
+              if (subject) {
+                sharedChat.updateLearningProfile({ subject });
+              }
+              setIsChatOpen(true);
+              sharedChat.sendMessage(
+                `Help me understand the Classroom lecture "${topic}" (${subject}${moduleName ? ` · ${moduleName}` : ''}) clearly with a short example.`
+              );
+            }}
           />
         )}
 
@@ -1401,6 +1426,25 @@ export default function App() {
         isOpen={isNapOpen}
         onClose={() => setIsNapOpen(false)}
         onStatusChange={setNapStatus}
+      />
+
+      {/* Phase 6 Persistent Floating KAI-01 Learning Companion (Shared chatStore) */}
+      <KaiFloatingCompanion
+        chatState={sharedChat}
+        isVisible={isKaiVisible}
+        onHide={() => setIsKaiVisible(false)}
+        onExpandFullChat={() => setIsChatOpen(true)}
+        isPomodoroRunning={isPomodoroRunning}
+        isAnyModalOpen={
+          isTaskModalOpen ||
+          isAuthModalOpen ||
+          isGoogleSyncModalOpen ||
+          isApiGuideModalOpen ||
+          isHelpModalOpen ||
+          Boolean(currentAlert) ||
+          isChatOpen ||
+          isNapOpen
+        }
       />
     </div>
   );
