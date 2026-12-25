@@ -18,6 +18,7 @@ export default function KaiCompanionSvg({
   preferences = DEFAULT_KAI_PREFERENCES,
   dragTiltDeg = 0,
   isSettling = false,
+  finPulse = false,
   majorMilestone = false,
   className = '',
 }) {
@@ -67,9 +68,18 @@ export default function KaiCompanionSvg({
                   : 'kai-body-idle';
 
   const finAnimLeft =
-    reducedMotion || !floatingEnabled || isFocus || isSleeping ? '' : 'kai-fin-left';
+    reducedMotion || !floatingEnabled || isFocus || isSleeping
+      ? ''
+      : finPulse || isCelebrate || isPlayful
+        ? 'kai-fin-left'
+        : '';
   const finAnimRight =
-    reducedMotion || !floatingEnabled || isFocus || isSleeping ? '' : 'kai-fin-right';
+    reducedMotion || !floatingEnabled || isFocus || isSleeping
+      ? ''
+      : finPulse || isCelebrate || isPlayful
+        ? 'kai-fin-right'
+        : '';
+  const antennaPulseActive = !reducedMotion && (finPulse || isCelebrate || isListening);
 
   const baseHeadTilt = isCurious
     ? -3.5
@@ -216,7 +226,7 @@ export default function KaiCompanionSvg({
         <g>
           <path d="M62 28 L62 17 C62 14.5, 63.5 13, 66 13 L77 13" stroke={pal.antennaBar} strokeWidth="4.5" strokeLinecap="round" strokeLinejoin="round" />
           <polygon points="64.5,24 72,24 64.5,16" fill="#181A1D" />
-          <g className={reducedMotion ? '' : 'kai-antenna-orb'}>
+          <g className={antennaPulseActive ? 'kai-antenna-orb' : ''}>
             <circle cx="80" cy="13" r="6" fill="#181A1D" />
             <circle cx="80" cy="13" r="4.8" fill={pal.ledGlowColor} fillOpacity="0.85" />
             <circle cx="80" cy="13" r="2.7" fill={antennaColor} filter={`url(#${glowFilterId})`} />

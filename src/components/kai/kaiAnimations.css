@@ -3,7 +3,7 @@
     transform: translateY(0px);
   }
   50% {
-    transform: translateY(-5px);
+    transform: translateY(-2.5px);
   }
 }
 
@@ -12,7 +12,7 @@
     transform: translateY(0px) rotate(0deg);
   }
   50% {
-    transform: translateY(2.5px) rotate(-1.5deg);
+    transform: translateY(1.8px) rotate(-1deg);
   }
 }
 
@@ -146,32 +146,32 @@
 }
 
 .kai-body-idle {
-  animation: kaiHoverBob 3.4s ease-in-out infinite;
+  animation: kaiHoverBob 4.8s ease-in-out infinite;
   transform-origin: center;
 }
 
 .kai-body-focus {
-  animation: kaiHoverBob 5.4s ease-in-out infinite;
+  animation: kaiHoverBob 6.6s ease-in-out infinite;
   transform-origin: center;
 }
 
 .kai-body-sleepy {
-  animation: kaiSleepyBob 4.6s ease-in-out infinite;
+  animation: kaiSleepyBob 5.8s ease-in-out infinite;
   transform-origin: center;
 }
 
 .kai-body-celebrate {
-  animation: kaiCelebrateHop 0.85s ease-in-out infinite;
+  animation: kaiCelebrateHop 0.9s ease-in-out 2;
   transform-origin: center;
 }
 
 .kai-body-playful {
-  animation: kaiPlayfulWiggle 0.9s ease-in-out 2;
+  animation: kaiPlayfulWiggle 1s ease-in-out 1;
   transform-origin: center;
 }
 
 .kai-body-settle {
-  animation: kaiPointerSettle 0.36s cubic-bezier(0.22, 1, 0.36, 1) 1;
+  animation: kaiPointerSettle 0.38s cubic-bezier(0.22, 1, 0.36, 1) 1;
   transform-origin: center;
 }
 
@@ -181,37 +181,37 @@
 }
 
 .kai-shadow-pulse {
-  animation: kaiShadowPulse 3.4s ease-in-out infinite;
+  animation: kaiShadowPulse 4.8s ease-in-out infinite;
   transform-box: fill-box;
   transform-origin: center;
 }
 
 .kai-eyes-blink {
-  animation: kaiNaturalBlink 6.2s ease-in-out infinite;
+  animation: kaiNaturalBlink 6.4s ease-in-out infinite;
   transform-box: fill-box;
   transform-origin: center;
 }
 
 .kai-mouth-talk {
-  animation: kaiMouthPulse 0.45s ease-in-out infinite;
+  animation: kaiMouthPulse 0.48s ease-in-out infinite;
   transform-box: fill-box;
   transform-origin: center;
 }
 
 .kai-antenna-orb {
-  animation: kaiAntennaPulse 2.2s ease-in-out infinite;
+  animation: kaiAntennaPulse 1.8s ease-in-out 1;
   transform-box: fill-box;
   transform-origin: center;
 }
 
 .kai-fin-left {
-  animation: kaiFinFlapLeft 2.8s ease-in-out infinite;
+  animation: kaiFinFlapLeft 1.9s ease-in-out 1;
   transform-box: fill-box;
   transform-origin: right center;
 }
 
 .kai-fin-right {
-  animation: kaiFinFlapRight 2.8s ease-in-out infinite;
+  animation: kaiFinFlapRight 1.9s ease-in-out 1;
   transform-box: fill-box;
   transform-origin: left center;
 }

@@ -7,6 +7,7 @@ import {
   computeDirectionalEyeOffset,
   computeDragBodyTiltDeg,
   createAchievementDeduplicator,
+  createKaiBehaviorScheduler,
   emitKaiAchievement,
   getAutonomousMoodConfig,
   pickNextAutonomousMood,
@@ -15,13 +16,32 @@ import {
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-test('resolveEffectiveKaiExpression enforces real application state priority over autonomous moods', () => {
-  // Busy states override autonomous mood, focus, hover, and celebrations
+test('resolveEffectiveKaiExpression enforces exact 6-tier priority order over autonomous moods', () => {
+  // Tier 1: Direct user interaction (tap bounce / double-tap / drag / hover) > busy / focus / achievement
+  assert.equal(
+    resolveEffectiveKaiExpression({
+      interactionReaction: { type: 'playful' },
+      chatKaiState: 'thinking',
+      isFocusMode: true,
+      autonomousMood: 'relaxed',
+    }),
+    'playful'
+  );
+  assert.equal(
+    resolveEffectiveKaiExpression({
+      isDragging: true,
+      isResting: true,
+      autonomousMood: 'relaxed',
+    }),
+    'curious'
+  );
+
+  // Tier 2: Recording / processing / responding / AI error > achievements & focus
   assert.equal(
     resolveEffectiveKaiExpression({
       chatKaiState: 'recording',
+      achievementReaction: { type: 'celebrate', major: true },
       isFocusMode: true,
-      activeReaction: { type: 'celebrate' },
       autonomousMood: 'playful',
     }),
     'recording'
@@ -42,24 +62,24 @@ test('resolveEffectiveKaiExpression enforces real application state priority ove
     'error'
   );
 
-  // Achievement reaction overrides focus, resting, and autonomous moods
+  // Tier 3: Confirmed achievement celebration > passive hover, focus & resting states
   assert.equal(
     resolveEffectiveKaiExpression({
       chatKaiState: 'idle',
+      isHovered: true,
+      achievementReaction: { type: 'celebrate', major: true },
       isFocusMode: true,
       isResting: true,
-      activeReaction: { type: 'celebrate', major: true },
       autonomousMood: 'relaxed',
     }),
     'celebrate'
   );
 
-  // Focus mode & Pomodoro prevent playful/curious autonomous drift
+  // Tier 4: Focus / Pomodoro / Sleeping states > autonomous mood
   assert.equal(
     resolveEffectiveKaiExpression({
       chatKaiState: 'idle',
       isFocusMode: true,
-      isHovered: true,
       autonomousMood: 'playful',
     }),
     'focus'
@@ -72,19 +92,6 @@ test('resolveEffectiveKaiExpression enforces real application state priority ove
     }),
     'focus'
   );
-
-  // Active chat stays attentive (happy), never sleepy or roaming
-  assert.equal(
-    resolveEffectiveKaiExpression({
-      chatKaiState: 'idle',
-      isCompactOpen: true,
-      isResting: true,
-      autonomousMood: 'sleeping',
-    }),
-    'happy'
-  );
-
-  // Resting overrides hover / autonomous mood when idle
   assert.equal(
     resolveEffectiveKaiExpression({
       chatKaiState: 'idle',
@@ -94,29 +101,65 @@ test('resolveEffectiveKaiExpression enforces real application state priority ove
     'sleeping'
   );
 
-  // Autonomous mood surfaces cleanly when calm and idle
+  // Tier 5 & 6: Calm autonomous mood & default idle
   assert.equal(
     resolveEffectiveKaiExpression({
       chatKaiState: 'idle',
-      autonomousMood: 'relaxed',
+      autonomousMood: 'curious',
     }),
-    'relaxed'
+    'curious'
   );
+  assert.equal(resolveEffectiveKaiExpression({ chatKaiState: 'idle' }), 'idle');
 });
 
-test('Autonomous mood engine avoids consecutive repeats and scales cadence by personality', () => {
+test('Autonomous scheduler calibrates calm Balanced (90-180s), Relaxed (3-5m), and Playful (45-90s) intervals cleanly', () => {
   const relaxed = getAutonomousMoodConfig('relaxed');
   const balanced = getAutonomousMoodConfig('balanced');
   const playful = getAutonomousMoodConfig('playful');
 
-  assert.ok(relaxed.minIntervalMs > balanced.minIntervalMs);
-  assert.ok(balanced.minIntervalMs > playful.minIntervalMs);
+  assert.deepEqual(balanced.glanceRangeMs, [20_000, 45_000]);
+  assert.deepEqual(balanced.minorMoveRangeMs, [30_000, 60_000]);
+  assert.deepEqual(balanced.roamRangeMs, [90_000, 180_000]);
+  assert.deepEqual(balanced.playfulRangeMs, [120_000, 240_000]);
+  assert.equal(balanced.restTimeoutMs, 180_000);
 
+  assert.deepEqual(relaxed.roamRangeMs, [180_000, 300_000]);
+  assert.deepEqual(playful.roamRangeMs, [45_000, 90_000]);
+
+  // Verify scheduler stays calm on boot (t=0 -> t=15s -> idle/no rapid jump), then emits glance/roam calmly
+  const t0 = 1_000_000;
+  const sched = createKaiBehaviorScheduler({ personalityId: 'balanced', now: t0, rng: () => 0.5 });
+
+  // First 15s: strictly stationary & calm
+  assert.deepEqual(sched.step({ now: t0 + 10_000, lastActivityAt: t0 }), { kind: null });
+
+  // At ~33s (mid of 20-45s glance window): eligible glance fires
+  const step1 = sched.step({ now: t0 + 34_000, lastActivityAt: t0 + 30_000 });
+  assert.equal(step1.kind, 'glance');
+
+  // Immediate next tick inside minActionGapMs (14s): cooldown blocks overlapping behavior
+  assert.deepEqual(sched.step({ now: t0 + 38_000, lastActivityAt: t0 + 30_000 }), { kind: null });
+
+  // At ~135s (mid of 90-180s Balanced roam window): eligible roam fires once
+  const stepRoam = sched.step({ now: t0 + 140_000, lastActivityAt: t0 + 120_000 });
+  assert.equal(stepRoam.kind, 'roam');
+
+  // Busy or focused skips autonomous actions cleanly
+  assert.deepEqual(
+    sched.step({ now: t0 + 300_000, lastActivityAt: t0 + 290_000, isBusyOrFocused: true }),
+    { kind: null }
+  );
+
+  // Extended inactivity >= 180s triggers calm sleeping rest
+  const sleepStep = sched.step({ now: t0 + 220_000, lastActivityAt: t0 });
+  assert.equal(sleepStep.kind, 'sleep');
+
+  // Autonomous mood pool never emits negative/error/listening/thinking moods or back-to-back repeats
   let prev = 'idle';
-  for (let i = 0; i < 15; i += 1) {
-    const next = pickNextAutonomousMood({ personalityId: 'playful', lastMood: prev });
-    assert.notEqual(next.mood, prev, 'Never repeat identical spontaneous mood twice in a row');
-    assert.ok(next.durationMs > 0);
+  for (let i = 0; i < 12; i += 1) {
+    const next = pickNextAutonomousMood({ personalityId: 'balanced', lastMood: prev });
+    assert.equal(['error', 'thinking', 'listening', 'sleeping'].includes(next.mood), false);
+    assert.notEqual(next.mood, prev);
     prev = next.mood;
   }
 });
@@ -131,30 +174,28 @@ test('Directional eye vector and drag tilt stay cleanly bounded inside CRT limit
   assert.ok(farRightBottom.y > 0 && farRightBottom.y <= 2.8);
 
   assert.equal(computeDragBodyTiltDeg(0), 0);
-  assert.equal(computeDragBodyTiltDeg(100), 9);
-  assert.equal(computeDragBodyTiltDeg(-100), -9);
+  assert.equal(computeDragBodyTiltDeg(100), 8);
+  assert.equal(computeDragBodyTiltDeg(-100), -8);
 });
 
 test('Achievement deduplicator prevents hydration noise and duplicate rapid triggers', () => {
   const dedup = createAchievementDeduplicator({ windowMs: 10_000 });
-
   dedup.setHydrating(true);
   assert.equal(dedup.shouldAccept('task:1', 1000), false);
   dedup.setHydrating(false);
 
   assert.equal(dedup.shouldAccept('task:1', 2000), true);
-  assert.equal(dedup.shouldAccept('task:1', 5000), false, 'Duplicate within window rejected');
-  assert.equal(dedup.shouldAccept('task:2', 5500), true, 'Distinct task accepted');
-  assert.equal(dedup.shouldAccept('task:1', 15_000), true, 'Accepted after dedup window expires');
+  assert.equal(dedup.shouldAccept('task:1', 5000), false);
+  assert.equal(dedup.shouldAccept('task:2', 5500), true);
+  assert.equal(dedup.shouldAccept('task:1', 15_000), true);
 
-  // Top-level emitter returns boolean cleanly without throwing in SSR/Node
   assert.equal(
     emitKaiAchievement({ type: 'celebrate', reason: 'unit_test', dedupKey: `unit:${Date.now()}` }),
     true
   );
 });
 
-test('KAI behavior & animations run 100% locally with reduced-motion CSS guards', () => {
+test('KAI calm idle animations avoid continuous fin/antenna flapping and support reduced-motion', () => {
   const css = fs.readFileSync(
     path.join(ROOT_DIR, 'src', 'components', 'kai', 'kaiAnimations.css'),
     'utf8'
@@ -162,7 +203,8 @@ test('KAI behavior & animations run 100% locally with reduced-motion CSS guards'
   const beh = fs.readFileSync(path.join(ROOT_DIR, 'src', 'utils', 'kaiBehavior.js'), 'utf8');
   assert.equal(/\bfetch\s*\(|sarvam\.ai/i.test(beh), false);
   assert.ok(css.includes('prefers-reduced-motion: reduce'));
-  assert.ok(css.includes('.kai-fin-left'));
-  assert.ok(css.includes('.kai-body-settle'));
-  assert.ok(css.includes('.kai-spark'));
+  // Periodic subtle pulses run once per trigger rather than infinite frantic loops
+  assert.ok(css.includes('kaiFinFlapLeft 1.9s ease-in-out 1'));
+  assert.ok(css.includes('kaiAntennaPulse 1.8s ease-in-out 1'));
+  assert.ok(css.includes('translateY(-2.5px)'));
 });

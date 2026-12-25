@@ -32,8 +32,7 @@ import {
   KAI_MOOD_PRIORITY_BUSY,
   computeDirectionalEyeOffset,
   computeDragBodyTiltDeg,
-  getAutonomousMoodConfig,
-  pickNextAutonomousMood,
+  createKaiBehaviorScheduler,
   resolveEffectiveKaiExpression,
   subscribeKaiAchievements,
 } from '../../utils/kaiBehavior';
@@ -101,7 +100,9 @@ export default function KaiFloatingCompanion({
   const [isFocusMode, setIsFocusMode] = useState(false);
   const [isResting, setIsResting] = useState(false);
   const [autonomousMood, setAutonomousMood] = useState('idle');
-  const [activeReaction, setActiveReaction] = useState(null); // { type, major }
+  const [interactionReaction, setInteractionReaction] = useState(null); // tap / double-tap
+  const [achievementReaction, setAchievementReaction] = useState(null); // { type, major }
+  const [finPulse, setFinPulse] = useState(false);
   const [dragTiltDeg, setDragTiltDeg] = useState(0);
   const [isSettling, setIsSettling] = useState(false);
   const [isTabHidden, setIsTabHidden] = useState(() =>
@@ -152,11 +153,16 @@ export default function KaiFloatingCompanion({
   const longPressTimerRef = useRef(null);
   const tapTimerRef = useRef(null);
   const lastTapTsRef = useRef(0);
-  const reactionTimerRef = useRef(null);
+  const interactionTimerRef = useRef(null);
+  const achievementTimerRef = useRef(null);
+  const moodClearTimerRef = useRef(null);
+  const finPulseTimerRef = useRef(null);
   const settleTimerRef = useRef(null);
   const glanceResetTimerRef = useRef(null);
   const isGlancingRef = useRef(false);
-  const lastAutonomousMoodRef = useRef('idle');
+  const behaviorSchedulerRef = useRef(
+    createKaiBehaviorScheduler({ personalityId: prefs.movementPersonality })
+  );
   const lastActivityRef = useRef(Date.now());
   const messagesEndRef = useRef(null);
   const prevHomePosRef = useRef(prefs.homePosition);
@@ -184,12 +190,21 @@ export default function KaiFloatingCompanion({
     setIsHovered(true);
   }, []);
 
-  const triggerReaction = useCallback((type, durationMs, major = false) => {
-    if (reactionTimerRef.current) clearTimeout(reactionTimerRef.current);
-    setActiveReaction({ type, major });
-    reactionTimerRef.current = setTimeout(() => {
-      setActiveReaction(null);
-      reactionTimerRef.current = null;
+  const triggerInteractionReaction = useCallback((type, durationMs) => {
+    if (interactionTimerRef.current) clearTimeout(interactionTimerRef.current);
+    setInteractionReaction({ type });
+    interactionTimerRef.current = setTimeout(() => {
+      setInteractionReaction(null);
+      interactionTimerRef.current = null;
+    }, durationMs);
+  }, []);
+
+  const triggerAchievementReaction = useCallback((type, durationMs, major = false) => {
+    if (achievementTimerRef.current) clearTimeout(achievementTimerRef.current);
+    setAchievementReaction({ type, major });
+    achievementTimerRef.current = setTimeout(() => {
+      setAchievementReaction(null);
+      achievementTimerRef.current = null;
     }, durationMs);
   }, []);
 
@@ -198,11 +213,19 @@ export default function KaiFloatingCompanion({
       if (hideToolbarTimerRef.current) clearTimeout(hideToolbarTimerRef.current);
       if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
       if (tapTimerRef.current) clearTimeout(tapTimerRef.current);
-      if (reactionTimerRef.current) clearTimeout(reactionTimerRef.current);
+      if (interactionTimerRef.current) clearTimeout(interactionTimerRef.current);
+      if (achievementTimerRef.current) clearTimeout(achievementTimerRef.current);
+      if (moodClearTimerRef.current) clearTimeout(moodClearTimerRef.current);
+      if (finPulseTimerRef.current) clearTimeout(finPulseTimerRef.current);
       if (settleTimerRef.current) clearTimeout(settleTimerRef.current);
       if (glanceResetTimerRef.current) clearTimeout(glanceResetTimerRef.current);
     };
   }, []);
+
+  // Keep scheduler personality synchronized cleanly when changed in KAI Studio
+  useEffect(() => {
+    behaviorSchedulerRef.current.setPersonality(prefs.movementPersonality, Date.now());
+  }, [prefs.movementPersonality]);
 
   // Pause non-essential animation timers whenever browser tab is hidden
   useEffect(() => {
@@ -220,15 +243,15 @@ export default function KaiFloatingCompanion({
       lastActivityRef.current = Date.now();
       setIsResting(false);
       if (detail.type === 'encouraging') {
-        triggerReaction('encouraging', KAI_GESTURE_TIMINGS.encouragingMs, false);
+        triggerAchievementReaction('encouraging', KAI_GESTURE_TIMINGS.encouragingMs, false);
         return;
       }
       const duration = detail.major
         ? KAI_GESTURE_TIMINGS.majorCelebrateMs
         : KAI_GESTURE_TIMINGS.minorCelebrateMs;
-      triggerReaction('celebrate', duration, Boolean(detail.major));
+      triggerAchievementReaction('celebrate', duration, Boolean(detail.major));
     });
-  }, [triggerReaction]);
+  }, [triggerAchievementReaction]);
 
   // Reload account-scoped saved position cleanly when account changes
   useEffect(() => {
@@ -349,33 +372,7 @@ export default function KaiFloatingCompanion({
     };
   }, []);
 
-  // Local resting/sleeping check calibrated to selected movement personality (0 API calls)
-  useEffect(() => {
-    if (isTabHidden) return undefined;
-    const iv = setInterval(() => {
-      if (
-        !isCompactOpen &&
-        !isChatOpen &&
-        !isHovered &&
-        !isDragging &&
-        !isLoading &&
-        Date.now() - lastActivityRef.current > personality.restTimeoutMs
-      ) {
-        setIsResting(true);
-      }
-    }, 5000);
-    return () => clearInterval(iv);
-  }, [
-    isTabHidden,
-    isCompactOpen,
-    isChatOpen,
-    isHovered,
-    isDragging,
-    isLoading,
-    personality.restTimeoutMs,
-  ]);
-
-  // Smooth local cursor-following eyes + temporary directional glance toward clicks/taps
+  // Smooth local cursor-following eyes + brief directional glance on clicks/taps (zero blocking)
   useEffect(() => {
     if (
       !isVisible ||
@@ -401,7 +398,6 @@ export default function KaiFloatingCompanion({
     };
 
     const handleGlobalTapGlance = (e) => {
-      // Dismiss mobile long-press bar if tapping outside KAI without blocking normal clicks
       const targetEl = e.target;
       if (targetEl?.closest?.('[data-testid="kai-floating-companion"]')) return;
       setIsTouchMenuOpen(false);
@@ -437,105 +433,48 @@ export default function KaiFloatingCompanion({
 
   const isChatBusy = KAI_MOOD_PRIORITY_BUSY.has(String(kaiState || 'idle').toLowerCase());
 
-  // Bounded, non-repetitive autonomous mood engine (yields immediately to any real app state)
+  // Unified lightweight local behavior scheduler (single calm 4s heartbeat, zero competing timers)
   useEffect(() => {
-    if (
-      !isVisible ||
-      isTabHidden ||
-      reducedMotion ||
-      isChatBusy ||
-      isCompactOpen ||
-      isChatOpen ||
-      isDragging ||
-      isHovered ||
-      isAnyModalOpen ||
-      isFocusMode ||
-      isPomodoroRunning ||
-      isResting ||
-      Boolean(activeReaction)
-    ) {
+    if (!isVisible || isTabHidden || reducedMotion) {
       setAutonomousMood('idle');
+      setFinPulse(false);
       return undefined;
     }
 
-    const cfg = getAutonomousMoodConfig(prefs.movementPersonality);
-    let cancelled = false;
-    let mainTimer = null;
-    let resetTimer = null;
+    const iv = setInterval(() => {
+      const now = Date.now();
+      const busyOrFocused =
+        isChatBusy ||
+        isCompactOpen ||
+        isChatOpen ||
+        isDragging ||
+        isHovered ||
+        isUserTyping ||
+        isAnyModalOpen ||
+        isFocusMode ||
+        isPomodoroRunning ||
+        Boolean(interactionReaction) ||
+        Boolean(achievementReaction) ||
+        isLoading;
 
-    const scheduleNext = () => {
-      const delay =
-        cfg.minIntervalMs +
-        Math.round(Math.random() * Math.max(500, cfg.maxIntervalMs - cfg.minIntervalMs));
-      mainTimer = setTimeout(() => {
-        if (cancelled) return;
-        const picked = pickNextAutonomousMood({
-          personalityId: prefs.movementPersonality,
-          lastMood: lastAutonomousMoodRef.current,
-        });
-        lastAutonomousMoodRef.current = picked.mood;
-        setAutonomousMood(picked.mood);
-        resetTimer = setTimeout(() => {
-          if (!cancelled) {
-            setAutonomousMood('idle');
-            scheduleNext();
-          }
-        }, picked.durationMs);
-      }, delay);
-    };
+      const action = behaviorSchedulerRef.current.step({
+        now,
+        lastActivityAt: lastActivityRef.current,
+        canRoam: effectiveRoaming,
+        canEmote: !isResting,
+        isBusyOrFocused: busyOrFocused,
+      });
 
-    scheduleNext();
-    return () => {
-      cancelled = true;
-      if (mainTimer) clearTimeout(mainTimer);
-      if (resetTimer) clearTimeout(resetTimer);
-    };
-  }, [
-    isVisible,
-    isTabHidden,
-    reducedMotion,
-    prefs.movementPersonality,
-    isChatBusy,
-    isCompactOpen,
-    isChatOpen,
-    isDragging,
-    isHovered,
-    isAnyModalOpen,
-    isFocusMode,
-    isPomodoroRunning,
-    isResting,
-    activeReaction,
-  ]);
+      if (action.kind === 'sleep') {
+        setAutonomousMood('idle');
+        setIsResting(true);
+        return;
+      }
 
-  // Autonomous roaming between safe margin anchors (desktop full, mobile conservative, 0 AI calls)
-  useEffect(() => {
-    if (
-      !isVisible ||
-      isTabHidden ||
-      !effectiveRoaming ||
-      isChatBusy ||
-      isCompactOpen ||
-      isChatOpen ||
-      isDragging ||
-      isHovered ||
-      isUserTyping ||
-      isAnyModalOpen ||
-      isFocusMode ||
-      isPomodoroRunning
-    ) {
-      return undefined;
-    }
-
-    let timer = null;
-    let cancelled = false;
-    const scheduleRoam = () => {
-      const jitter = Math.round(personality.roamIntervalMs * (0.75 + Math.random() * 0.5));
-      timer = setTimeout(() => {
-        if (cancelled || typeof window === 'undefined') return;
+      if (action.kind === 'roam' && typeof window !== 'undefined') {
         const vw = window.innerWidth;
         const vh = window.innerHeight;
         if (vw < 768) {
-          // Conservative mobile roaming: relaxed never roams; bottom corners only with minimal distraction
           if (prefs.movementPersonality !== 'relaxed') {
             const leftCorner = computeKaiHomePosition({
               homePosition: 'bottom-left',
@@ -556,10 +495,8 @@ export default function KaiFloatingCompanion({
                 : rightCorner;
             setPos(clampKaiPosition(target, widgetSize, vw, vh));
           }
-          scheduleRoam();
           return;
         }
-
         const safeAnchors = [
           { x: vw - widgetSize - 24, y: vh - widgetSize - 24 },
           { x: vw - widgetSize - 24, y: Math.round(vh * 0.56) },
@@ -574,20 +511,33 @@ export default function KaiFloatingCompanion({
           const pick = candidates[Math.floor(Math.random() * candidates.length)];
           setPos(clampKaiPosition(pick, widgetSize, vw, vh));
         }
-        scheduleRoam();
-      }, jitter);
-    };
+        return;
+      }
 
-    scheduleRoam();
-    return () => {
-      cancelled = true;
-      if (timer) clearTimeout(timer);
-    };
+      if (action.kind === 'minor_move') {
+        setFinPulse(true);
+        if (finPulseTimerRef.current) clearTimeout(finPulseTimerRef.current);
+        finPulseTimerRef.current = setTimeout(() => setFinPulse(false), action.durationMs);
+        if (action.mood && action.mood !== 'idle') {
+          setAutonomousMood(action.mood);
+          if (moodClearTimerRef.current) clearTimeout(moodClearTimerRef.current);
+          moodClearTimerRef.current = setTimeout(() => setAutonomousMood('idle'), action.durationMs);
+        }
+        return;
+      }
+
+      if (action.kind === 'glance' || action.kind === 'playful') {
+        setAutonomousMood(action.mood);
+        if (moodClearTimerRef.current) clearTimeout(moodClearTimerRef.current);
+        moodClearTimerRef.current = setTimeout(() => setAutonomousMood('idle'), action.durationMs);
+      }
+    }, 4000);
+
+    return () => clearInterval(iv);
   }, [
     isVisible,
     isTabHidden,
-    effectiveRoaming,
-    prefs.movementPersonality,
+    reducedMotion,
     isChatBusy,
     isCompactOpen,
     isChatOpen,
@@ -597,8 +547,13 @@ export default function KaiFloatingCompanion({
     isAnyModalOpen,
     isFocusMode,
     isPomodoroRunning,
+    interactionReaction,
+    achievementReaction,
+    isLoading,
+    effectiveRoaming,
+    isResting,
+    prefs.movementPersonality,
     widgetSize,
-    personality.roamIntervalMs,
   ]);
 
   useEffect(() => {
@@ -632,14 +587,15 @@ export default function KaiFloatingCompanion({
 
   if (!isVisible) return null;
 
-  // Derived real-event expression priority (0 API calls)
+  // Derived 6-tier expression priority (0 API calls)
   const effectiveExpression = resolveEffectiveKaiExpression({
-    chatKaiState: kaiState,
-    isFocusMode,
-    isPomodoroRunning,
-    activeReaction,
+    interactionReaction,
     isDragging,
     isHovered,
+    chatKaiState: kaiState,
+    achievementReaction,
+    isFocusMode,
+    isPomodoroRunning,
     isCompactOpen,
     isChatOpen,
     isResting,
@@ -754,7 +710,7 @@ export default function KaiFloatingCompanion({
       tapTimerRef.current = null;
       lastTapTsRef.current = 0;
       sound.playClick?.();
-      triggerReaction('playful', KAI_GESTURE_TIMINGS.playfulWiggleMs, false);
+      triggerInteractionReaction('playful', KAI_GESTURE_TIMINGS.playfulWiggleMs);
     } else {
       lastTapTsRef.current = now;
       tapTimerRef.current = setTimeout(() => {
@@ -762,7 +718,7 @@ export default function KaiFloatingCompanion({
         lastActivityRef.current = Date.now();
         setIsResting(false);
         sound.playClick?.();
-        triggerReaction('happy', KAI_GESTURE_TIMINGS.tapBounceMs, false);
+        triggerInteractionReaction('happy', KAI_GESTURE_TIMINGS.tapBounceMs);
         setIsCompactOpen((prev) => !prev);
       }, KAI_GESTURE_TIMINGS.doubleTapMs);
     }
@@ -791,7 +747,7 @@ export default function KaiFloatingCompanion({
     lastActivityRef.current = Date.now();
     setIsResting(false);
     sound.playClick?.();
-    triggerReaction('happy', KAI_GESTURE_TIMINGS.tapBounceMs, false);
+    triggerInteractionReaction('happy', KAI_GESTURE_TIMINGS.tapBounceMs);
     setIsCompactOpen((prev) => !prev);
   };
 
@@ -1019,7 +975,8 @@ export default function KaiFloatingCompanion({
             preferences={prefs}
             dragTiltDeg={dragTiltDeg}
             isSettling={isSettling}
-            majorMilestone={Boolean(activeReaction?.major)}
+            finPulse={finPulse}
+            majorMilestone={Boolean(achievementReaction?.major)}
             reducedMotion={reducedMotion}
           />
         </div>
