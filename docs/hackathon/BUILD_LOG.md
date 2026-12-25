@@ -38,6 +38,12 @@ KAIRO is an existing learning and productivity workstation expanded here for the
   - Per-user SHA-256 fingerprint cache (zero duplicate credits), 1 active job per user guard, raw PDF disposal after upload, additive migration (`20261225_sarvam_phase2_doc_ai.sql`) with private per-user extraction storage & idempotent import batches (`doc_import_batches`)
   - Native KAIRO `DocExtractionPreviewModal` (subject/module/topic editing, reorder/add/delete, duplicate classification skipping existing Classroom progress, UTF-8 CSV download, confirmed Classroom sync + direct `Open in Classroom` jump)
   - Document-aware bounded tutoring citations (`[Page N]`) inside `chatStore.js`
+- **Phase 3 — Multilingual Voice Intelligence (Verified in Mock Mode):**
+  - Verified Sarvam REST STT integration (`POST https://api.sarvam.ai/speech-to-text`, `saaras:v4`, `transcribe` & `codemix` modes preserving English, Malayalam & Manglish speech, max 20s recording window, configurable zero data retention on Sarvam Cloud)
+  - Push-to-talk browser `MediaRecorder` hook (`src/hooks/useVoiceRecorder.js`) with live audio level bar, 20s auto-stop, codec negotiation (`WebM/Opus`, `MP4/M4A`, `OGG`, `WAV`), explicit permission handling, and guaranteed track & `objectUrl` cleanup on cancel/stop/unmount
+  - Secure `POST /api/sarvam/stt` backend validating container magic headers & actual WAV/compressed audio duration server-side (ignoring untrusted client duration claims), audio SHA-256 deduplication, and shared `150`-credit Phase 3 budget accounting (`supabase/migrations/20261225_sarvam_phase3_stt.sql`)
+  - Editable voice transcript confirmation card inside `ChatDesk.jsx` (zero automatic Sarvam 105B submission until explicitly confirmed via **Send to KAI**; supports **Copy**, **Re-record**, **Cancel**)
+  - Exposed local-only `kaiState` (`idle`, `recording`, `listening`, `transcribing`, `thinking`, `responding`, `success`, `error`) ready for Phase 6 floating `KAI-01` expressions without API calls
 
 ---
 
@@ -68,7 +74,7 @@ KAIRO is an existing learning and productivity workstation expanded here for the
 | Capability | Verified Endpoint / Model | Auth & Pricing Reference |
 | :--- | :--- | :--- |
 | Chat Completions (Phase 1) | `POST https://api.sarvam.ai/v2/chat/completions` · Model: `sarvam-105b` (128K ctx) | `api-subscription-key` · ₹10 / 1M input tokens, ₹25 / 1M output tokens |
-| Speech-to-Text (Phase 3 Planned) | Model: `saaras:v4` (23 langs, EN/ML/mixed + keyterms) | ~₹0.49 / min |
+| Speech-to-Text (Phase 3 Verified API) | `POST https://api.sarvam.ai/speech-to-text` · Model: `saaras:v4` (23 langs + `transcribe`/`codemix`) | `api-subscription-key` · ~₹0.49 / min (`0`-day retention supported in Sarvam Settings) |
 | Document AI (Phase 2 Planned) | Parse / Extract | ₹0.50 / page (Parse), ₹1.00–₹2.50 / page (Extract) |
 
 ---
@@ -86,3 +92,6 @@ KAIRO is an existing learning and productivity workstation expanded here for the
 | Phase 2 Doc AI Unit & Security Tests (`tests/sarvamPhase2.test.mjs`) | Passed (4/4) | Verified PDF magic bytes/size/5-page cap, `pdf-lib` page-range slicing, ownership 403/401, 1-active-job 409, polling, fingerprint cache, duplicate detection, UTF-8 CSV compatibility, idempotent import & protected reserve |
 | Phase 2 Local Browser Verification (`cdp_verify_sarvam_phase2.mjs`) | Passed | 7-page PDF -> page-range narrow (1-2p) -> extraction preview -> Classroom import -> `Open in Classroom` -> Page 1 doc-aware Q&A -> mobile `390px` zero overflow (`0` runtime errors, `0` failed requests) |
 | Phase 2 Live Document AI + Organize Test | Pending User Approval | Awaits user approval + `SUPABASE_URL`/`SUPABASE_SERVICE_ROLE_KEY` for DB-backed live session (`0` live Sarvam credits consumed) |
+| Phase 3 STT Unit & Security Tests (`tests/sarvamPhase3.test.mjs`) | Passed | Audio header/duration validation, `saaras:v4` endpoint/headers, auth 401, duplicate clip dedup, budget reserve, mock EN/ML/Manglish + 5 simulated errors |
+| Phase 3 Local Browser Voice Smoke (`cdp_verify_sarvam_phase3.mjs`) | Passed | Mic permission error UI, start/cancel track cleanup, editable EN & `ml-IN` transcript review without auto-submit, Send to KAI -> task confirmation, mobile `390px` zero overflow |
+| Phase 3 Live Saaras v4 Audio Test | Pending User Approval | Awaits user approval for 1 EN + 1 ML short recording (`0` live Sarvam credits consumed) |

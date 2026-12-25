@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { sound } from './utils/audio';
 import { useSharedKairoChat } from './utils/chatStore';
+import { useVoiceRecorder } from './hooks/useVoiceRecorder';
 import {
   Send,
   Terminal,
@@ -16,6 +17,9 @@ import {
   Paperclip,
   FileText,
   Upload,
+  Mic,
+  Square,
+  Copy,
 } from 'lucide-react';
 import KairoLogo from './components/ui/KairoLogo';
 import DocExtractionPreviewModal from './components/DocExtractionPreviewModal';
@@ -438,6 +442,13 @@ export default function ChatDesk({ isOpen, onClose, chatState = null, onOpenClas
     setDocPreviewOpen,
     confirmCurriculumImport,
     deleteActiveDocument,
+    kaiState,
+    voiceState,
+    setVoiceActivityState,
+    transcribeVoiceBlob,
+    updateVoiceTranscript,
+    clearVoiceTranscript,
+    confirmAndSendVoiceTranscript,
     isLoading,
     lastFailedPrompt,
     sarvamStatus,
@@ -452,6 +463,14 @@ export default function ChatDesk({ isOpen, onClose, chatState = null, onOpenClas
   const [inputText, setInputText] = useState('');
   const [showPrefs, setShowPrefs] = useState(false);
   const [isDraggingPdf, setIsDraggingPdf] = useState(false);
+  const [copiedVoice, setCopiedVoice] = useState(false);
+
+  const voiceRecorder = useVoiceRecorder({
+    onActivityChange: (nextState) => setVoiceActivityState?.(nextState),
+    onRecordingComplete: ({ blob, mimeType }) => {
+      transcribeVoiceBlob?.({ blob, mimeType });
+    },
+  });
 
   const messagesEndRef = useRef(null);
   const inputRef = useRef(null);
@@ -466,8 +485,22 @@ export default function ChatDesk({ isOpen, onClose, chatState = null, onOpenClas
       if (e.key === 'Escape') onClose?.();
     };
     window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
+    return () => {
+      window.removeEventListener('keydown', handleKey);
+    };
   }, [isOpen, onClose, refreshSarvamStatus]);
+
+  const {
+    isRecording: isMicRecording,
+    cancelRecording: cancelMicRecording,
+  } = voiceRecorder;
+
+  // Stop active microphone tracks if ChatDesk closes while recording
+  useEffect(() => {
+    if (!isOpen && isMicRecording) {
+      cancelMicRecording();
+    }
+  }, [isOpen, isMicRecording, cancelMicRecording]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -720,7 +753,7 @@ export default function ChatDesk({ isOpen, onClose, chatState = null, onOpenClas
               </button>
             )}
             <span className="text-[10px]">
-              {compactStats.tasks} tasks · {compactStats.subjects} subj
+              KAI:{String(kaiState || 'idle').toUpperCase()} · {compactStats.tasks}t · {compactStats.subjects}s
               {activeDocument ? ` · 📄 ${activeDocument.filename}` : ''}
             </span>
           </div>
@@ -1101,23 +1134,223 @@ export default function ChatDesk({ isOpen, onClose, chatState = null, onOpenClas
             </div>
           )}
 
+        {/* Phase 3 Voice Recording, Transcription & Editable Transcript Confirmation Strip */}
+        {mode === 'coach' &&
+          (voiceRecorder.isRecording ||
+            voiceRecorder.micError ||
+            voiceState.status !== 'idle') && (
+            <div className="border-t border-[#3A3A3A] bg-[#22252B] px-3 py-2 space-y-2 text-[11px]">
+              {voiceRecorder.isRecording && (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <span className="inline-block w-2.5 h-2.5 rounded-full bg-[#F3701E] animate-ping shrink-0" />
+                    <span className="font-bold text-[#F3701E]">
+                      MIC ACTIVE · {String(Math.floor(voiceRecorder.elapsedSec)).padStart(2, '0')}s /{' '}
+                      {voiceRecorder.maxDurationSec}s
+                    </span>
+                    <div
+                      aria-label="Live microphone audio level"
+                      className="w-20 h-2 bg-[#1B1B1B] border border-[#4B607F] rounded-[2px] overflow-hidden"
+                    >
+                      <div
+                        className="h-full bg-[#F3701E] transition-all duration-75"
+                        style={{ width: `${Math.max(6, voiceRecorder.audioLevel)}%` }}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => voiceRecorder.cancelRecording()}
+                      className="px-2.5 py-1 border border-[#3A3A3A] bg-[#282828] hover:border-[#F97066] text-[#C7B8AA] hover:text-white rounded-[2px] text-[10px] cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => voiceRecorder.stopRecording()}
+                      className="px-2.5 py-1 border border-[#1B1B1B] bg-[#F3701E] text-[#1B1B1B] font-bold rounded-[2px] text-[10px] inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Square className="w-3 h-3 fill-current" />
+                      <span>Stop &amp; Transcribe</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {voiceState.status === 'transcribing' && !voiceRecorder.isRecording && (
+                <div className="flex items-center gap-2 text-[#E8D8C9]">
+                  <span className="inline-block w-2 h-2 rounded-full bg-[#F3701E] animate-ping" />
+                  <span>Transcribing speech via Sarvam Saaras v4…</span>
+                </div>
+              )}
+
+              {(voiceRecorder.micError || voiceState.error) && (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-2 text-[#F97066]"
+                >
+                  <span className="flex items-center gap-1.5">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                    <span>{voiceRecorder.micError || voiceState.error}</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      voiceRecorder.setMicError('');
+                      clearVoiceTranscript();
+                    }}
+                    className="underline text-[10px] text-[#C7B8AA] hover:text-white cursor-pointer"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
+
+              {voiceState.status === 'review' && !voiceRecorder.isRecording && (
+                <div className="space-y-2 border border-[#4B607F] bg-[#1B1B1B] p-2.5 rounded-[3px]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="font-bold text-[#F3701E]">VOICE TRANSCRIPT REVIEW</span>
+                      <span className="px-1.5 py-0.5 border border-[#4B607F] rounded-[2px] text-[#E8D8C9]">
+                        {voiceState.model} · {String(voiceState.mode || 'mock').toUpperCase()}
+                      </span>
+                      {voiceState.detectedLanguage && (
+                        <span className="px-1.5 py-0.5 bg-[#4B607F] text-white rounded-[2px]">
+                          {voiceState.detectedLanguage}
+                        </span>
+                      )}
+                      {voiceState.sttMode === 'codemix' && (
+                        <span className="px-1.5 py-0.5 border border-[#3A3A3A] text-[#C7B8AA] rounded-[2px]">
+                          ML+EN Mix
+                        </span>
+                      )}
+                    </div>
+                    {voiceRecorder.previewUrl && (
+                      <audio
+                        controls
+                        src={voiceRecorder.previewUrl}
+                        className="h-6 max-w-[180px]"
+                        aria-label="Recorded voice preview"
+                      />
+                    )}
+                  </div>
+
+                  <textarea
+                    rows={2}
+                    value={voiceState.transcript}
+                    onChange={(e) => updateVoiceTranscript(e.target.value)}
+                    aria-label="Edit voice transcript"
+                    className="w-full resize-y bg-[#282828] text-[#F7F0E8] font-sans text-sm md:text-xs p-2 border border-[#4B607F] rounded-[2px] outline-none"
+                  />
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(voiceState.transcript || '');
+                          setCopiedVoice(true);
+                          setTimeout(() => setCopiedVoice(false), 1800);
+                        }}
+                        className="px-2 py-1 border border-[#3A3A3A] bg-[#282828] hover:border-white text-[#C7B8AA] hover:text-white rounded-[2px] text-[10px] inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Copy className="w-3 h-3" />
+                        <span>{copiedVoice ? 'Copied' : 'Copy'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          clearVoiceTranscript();
+                          voiceRecorder.clearAudioPreview();
+                          voiceRecorder.startRecording();
+                        }}
+                        className="px-2 py-1 border border-[#4B607F] bg-[#282828] hover:border-white text-[#E8D8C9] rounded-[2px] text-[10px] inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Mic className="w-3 h-3" />
+                        <span>Re-record</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          clearVoiceTranscript();
+                          voiceRecorder.clearAudioPreview();
+                        }}
+                        className="px-2 py-1 border border-[#3A3A3A] bg-[#282828] hover:border-[#F97066] text-[#C7B8AA] hover:text-white rounded-[2px] text-[10px] inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                        <span>Cancel</span>
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={!String(voiceState.transcript || '').trim() || isLoading}
+                      onClick={() => {
+                        const finalText = voiceState.transcript;
+                        voiceRecorder.clearAudioPreview();
+                        confirmAndSendVoiceTranscript(finalText);
+                      }}
+                      className="px-3 py-1 border border-[#1B1B1B] bg-[#F3701E] text-[#1B1B1B] font-bold rounded-[2px] text-[11px] inline-flex items-center gap-1 cursor-pointer disabled:opacity-40"
+                    >
+                      <Send className="w-3 h-3" />
+                      <span>Send to KAI</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
         {/* Multiline Message Composer */}
         <form
           onSubmit={handleSubmit}
           className="border-t border-[#3A3A3A] bg-[#F7F0E8] text-[#1B1B1B] p-2.5 flex items-end gap-2"
         >
           {mode === 'coach' && (
-            <button
-              type="button"
-              onClick={() => pdfInputRef.current?.click()}
-              disabled={isLoading || ['uploading', 'polling', 'organizing'].includes(docJobState.stage)}
-              title="Attach Syllabus PDF (max 5 pages per extraction)"
-              aria-label="Attach Syllabus PDF"
-              className="min-h-[40px] h-10 px-2.5 border border-[#1B1B1B] bg-[#FFF9F2] hover:bg-[#E8D8C9] text-[#1B1B1B] rounded-[3px] flex items-center gap-1 text-xs font-semibold shrink-0 cursor-pointer disabled:opacity-40"
-            >
-              <Paperclip className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">PDF</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => pdfInputRef.current?.click()}
+                disabled={isLoading || ['uploading', 'polling', 'organizing'].includes(docJobState.stage)}
+                title="Attach Syllabus PDF (max 5 pages per extraction)"
+                aria-label="Attach Syllabus PDF"
+                className="min-h-[40px] h-10 px-2.5 border border-[#1B1B1B] bg-[#FFF9F2] hover:bg-[#E8D8C9] text-[#1B1B1B] rounded-[3px] flex items-center gap-1 text-xs font-semibold shrink-0 cursor-pointer disabled:opacity-40"
+              >
+                <Paperclip className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">PDF</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (voiceRecorder.isRecording) voiceRecorder.stopRecording();
+                  else voiceRecorder.startRecording();
+                }}
+                disabled={isLoading || voiceState.status === 'transcribing'}
+                title={
+                  voiceRecorder.isRecording
+                    ? 'Stop & Transcribe voice recording'
+                    : 'Record voice question (max 20s, English / Malayalam / Manglish)'
+                }
+                aria-label={voiceRecorder.isRecording ? 'Stop Recording' : 'Record Voice Question'}
+                className={`min-h-[40px] h-10 px-2.5 border border-[#1B1B1B] rounded-[3px] flex items-center gap-1 text-xs font-semibold shrink-0 cursor-pointer disabled:opacity-40 ${
+                  voiceRecorder.isRecording
+                    ? 'bg-[#F3701E] text-[#1B1B1B] animate-pulse'
+                    : 'bg-[#FFF9F2] hover:bg-[#E8D8C9] text-[#1B1B1B]'
+                }`}
+              >
+                {voiceRecorder.isRecording ? (
+                  <Square className="w-3.5 h-3.5 fill-current" />
+                ) : (
+                  <Mic className="w-3.5 h-3.5" />
+                )}
+                <span className="hidden sm:inline">
+                  {voiceRecorder.isRecording ? `${voiceRecorder.elapsedSec}s` : 'Mic'}
+                </span>
+              </button>
+            </>
           )}
 
           <textarea

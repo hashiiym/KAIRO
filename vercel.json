@@ -3,6 +3,9 @@
     "api/skill-coach.js": {
       "maxDuration": 30
     },
+    "api/sarvam/stt.js": {
+      "maxDuration": 30
+    },
     "api/doc-ai/jobs.js": {
       "maxDuration": 30
     },

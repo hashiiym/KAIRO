@@ -12,6 +12,7 @@ export const SARVAM_BUDGET_DEFAULTS = {
   PROTECTED_RESERVE: Number(process.env.SARVAM_PROTECTED_RESERVE_CREDITS) || 400,
   PHASE_1_LIMIT: Number(process.env.SARVAM_PHASE_BUDGET_CREDITS) || 100,
   PHASE_2_LIMIT: Number(process.env.SARVAM_PHASE2_BUDGET_CREDITS) || 150,
+  PHASE_3_LIMIT: Number(process.env.SARVAM_PHASE3_BUDGET_CREDITS) || 150,
   DAILY_USER_LIMIT: Number(process.env.SARVAM_USER_DAILY_CREDITS) || 40,
   USER_RPM_LIMIT: Number(process.env.SARVAM_USER_RPM_LIMIT) || 10,
 };
@@ -32,6 +33,18 @@ export function estimateDocParseInr(pages = 1) {
 // Conservative hackathon planning-credit estimator for Document AI Parse (1 credit per page min 1)
 export function estimateDocParseCredits(pages = 1) {
   return Number(Math.max(1, Math.ceil(Number(pages) || 1)).toFixed(4));
+}
+
+// Sarvam Saaras Speech-to-Text pricing reference (~₹0.49/min on Pay-as-you-go)
+export function estimateSttInr(seconds = 1) {
+  const clamped = Math.max(0, Number(seconds) || 0);
+  return Number(((clamped / 60) * 0.49).toFixed(6));
+}
+
+// Conservative hackathon planning-credit estimator for STT (1 credit per <=20s clip)
+export function estimateSttCredits(seconds = 1) {
+  const clamped = Math.max(1, Math.ceil(Number(seconds) || 1));
+  return Number(Math.max(1, Math.ceil(clamped / 20)).toFixed(4));
 }
 
 // Conservative hackathon planning-credit estimator (minimum 1 unit per live chat call)
@@ -62,7 +75,8 @@ export function createBudgetManager({ adminClient = null, env = process.env } = 
       Number(env.SARVAM_PROTECTED_RESERVE_CREDITS) || SARVAM_BUDGET_DEFAULTS.PROTECTED_RESERVE;
     const phase1Limit = Number(env.SARVAM_PHASE_BUDGET_CREDITS) || SARVAM_BUDGET_DEFAULTS.PHASE_1_LIMIT;
     const phase2Limit = Number(env.SARVAM_PHASE2_BUDGET_CREDITS) || SARVAM_BUDGET_DEFAULTS.PHASE_2_LIMIT;
-    const phaseLimit = phase1Limit + phase2Limit;
+    const phase3Limit = Number(env.SARVAM_PHASE3_BUDGET_CREDITS) || SARVAM_BUDGET_DEFAULTS.PHASE_3_LIMIT;
+    const phaseLimit = phase1Limit + phase2Limit + phase3Limit;
     const dailyUserLimit =
       Number(env.SARVAM_USER_DAILY_CREDITS) || SARVAM_BUDGET_DEFAULTS.DAILY_USER_LIMIT;
     const rpmLimit = Number(env.SARVAM_USER_RPM_LIMIT) || SARVAM_USER_RPM_LIMIT_FALLBACK;
@@ -74,6 +88,7 @@ export function createBudgetManager({ adminClient = null, env = process.env } = 
       phaseLimit,
       phase1Limit,
       phase2Limit,
+      phase3Limit,
       dailyUserLimit,
       rpmLimit,
       killSwitch,
@@ -117,6 +132,7 @@ export function createBudgetManager({ adminClient = null, env = process.env } = 
     estimatedInputTokens = 600,
     estimatedOutputTokens = 700,
     documentPages = 0,
+    audioSeconds = 0,
   }) => {
     const limits = getLimits();
     if (limits.killSwitch) {
@@ -154,19 +170,23 @@ export function createBudgetManager({ adminClient = null, env = process.env } = 
         ? 0
         : product === 'document_ai'
           ? estimateDocParseCredits(documentPages)
-          : estimatePlanningCredits({
-              inputTokens: estimatedInputTokens,
-              outputTokens: estimatedOutputTokens,
-            });
+          : product === 'stt'
+            ? estimateSttCredits(audioSeconds)
+            : estimatePlanningCredits({
+                inputTokens: estimatedInputTokens,
+                outputTokens: estimatedOutputTokens,
+              });
     const estInr =
       mode === 'mock'
         ? 0
         : product === 'document_ai'
           ? estimateDocParseInr(documentPages)
-          : estimateInrCost({
-              inputTokens: estimatedInputTokens,
-              outputTokens: estimatedOutputTokens,
-            });
+          : product === 'stt'
+            ? estimateSttInr(audioSeconds)
+            : estimateInrCost({
+                inputTokens: estimatedInputTokens,
+                outputTokens: estimatedOutputTokens,
+              });
 
     // Try production persistent Supabase atomic RPC first if available & user is UUID
     const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
@@ -282,7 +302,7 @@ export function createBudgetManager({ adminClient = null, env = process.env } = 
         mode,
         inputTokens: 0,
         outputTokens: 0,
-        audioSeconds: 0,
+        audioSeconds: Number(audioSeconds) || 0,
         documentPages: Number(documentPages) || 0,
         estimatedCredits: estCredits,
         confirmedCredits: mode === 'mock' ? 0 : null,
@@ -309,23 +329,29 @@ export function createBudgetManager({ adminClient = null, env = process.env } = 
     inputTokens = 0,
     outputTokens = 0,
     documentPages = 0,
+    audioSeconds = 0,
     errorCode = null,
     usedPersistentDb = false,
   }) => {
     const existingRow = ledgerRows.find((r) => r.requestId === requestId);
     const isDoc = existingRow?.product === 'document_ai' || documentPages > 0;
+    const isStt = existingRow?.product === 'stt' || audioSeconds > 0;
     const confirmedCredits =
       status === 'failed'
         ? 0
         : isDoc
           ? estimateDocParseCredits(documentPages || existingRow?.documentPages || 1)
-          : estimatePlanningCredits({ inputTokens, outputTokens });
+          : isStt
+            ? estimateSttCredits(audioSeconds || existingRow?.audioSeconds || 1)
+            : estimatePlanningCredits({ inputTokens, outputTokens });
     const confirmedInr =
       status === 'failed'
         ? 0
         : isDoc
           ? estimateDocParseInr(documentPages || existingRow?.documentPages || 1)
-          : estimateInrCost({ inputTokens, outputTokens });
+          : isStt
+            ? estimateSttInr(audioSeconds || existingRow?.audioSeconds || 1)
+            : estimateInrCost({ inputTokens, outputTokens });
 
     if (adminClient && usedPersistentDb) {
       try {
@@ -338,6 +364,7 @@ export function createBudgetManager({ adminClient = null, env = process.env } = 
           p_confirmed_inr: confirmedInr,
           p_error_code: errorCode,
           p_document_pages: documentPages || 0,
+          p_audio_seconds: audioSeconds || 0,
         });
       } catch {}
     }
@@ -363,6 +390,7 @@ export function createBudgetManager({ adminClient = null, env = process.env } = 
       row.inputTokens = inputTokens;
       row.outputTokens = outputTokens;
       if (documentPages > 0) row.documentPages = documentPages;
+      if (audioSeconds > 0) row.audioSeconds = audioSeconds;
       row.confirmedCredits = confirmedCredits;
       row.confirmedInr = confirmedInr;
       row.errorCode = errorCode;

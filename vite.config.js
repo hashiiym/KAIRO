@@ -31,6 +31,9 @@ export default defineConfig(({ mode }) => {
     'SARVAM_PHASE2_BUDGET_CREDITS',
     'SARVAM_DOC_MAX_BYTES',
     'SARVAM_DOC_MAX_PAGES',
+    'SARVAM_PHASE3_BUDGET_CREDITS',
+    'SARVAM_STT_MAX_BYTES',
+    'SARVAM_STT_MAX_DURATION_SEC',
   ]) {
     if (env[key] && !process.env[key]) {
       process.env[key] = env[key]
@@ -40,6 +43,7 @@ export default defineConfig(({ mode }) => {
   const API_ROUTES = {
     '/api/chat': '/api/chat.js',
     '/api/skill-coach': '/api/skill-coach.js',
+    '/api/sarvam/stt': '/api/sarvam/stt.js',
     '/api/doc-ai/jobs': '/api/doc-ai/jobs.js',
     '/api/doc-ai/organize': '/api/doc-ai/organize.js',
     '/api/doc-ai/import': '/api/doc-ai/import.js',
@@ -73,7 +77,7 @@ export default defineConfig(({ mode }) => {
                   const rawBuffer = Buffer.concat(chunks);
                   req._rawBuffer = rawBuffer;
                   const ct = String(req.headers['content-type'] || '').toLowerCase();
-                  if (!ct.includes('audio/wav') && !ct.includes('application/pdf') && !ct.includes('multipart/form-data') && !ct.includes('octet-stream')) {
+                  if (!ct.includes('audio/') && !ct.includes('application/pdf') && !ct.includes('multipart/form-data') && !ct.includes('octet-stream')) {
                     const text = rawBuffer.toString('utf8');
                     try {
                       req.body = text ? JSON.parse(text) : {};

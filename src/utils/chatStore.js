@@ -303,6 +303,19 @@ export function useSharedKairoChat({
     curriculum: null,
     previewOpen: false,
   });
+  const [kaiState, setKaiState] = useState('idle'); // 'idle' | 'recording' | 'listening' | 'transcribing' | 'thinking' | 'responding' | 'success' | 'error'
+  const [voiceState, setVoiceState] = useState({
+    status: 'idle', // 'idle' | 'transcribing' | 'review' | 'error'
+    transcript: '',
+    detectedLanguage: null,
+    sttMode: 'transcribe',
+    model: 'saaras:v4',
+    mode: 'mock',
+    requestId: null,
+    audioSeconds: 0,
+    duplicate: false,
+    error: '',
+  });
   const [isLoading, setIsLoading] = useState(false);
   const [pendingRequestId, setPendingRequestId] = useState(null);
   const [error, setError] = useState('');
@@ -346,6 +359,19 @@ export function useSharedKairoChat({
         curriculum: null,
         previewOpen: false,
       });
+      setVoiceState({
+        status: 'idle',
+        transcript: '',
+        detectedLanguage: null,
+        sttMode: 'transcribe',
+        model: 'saaras:v4',
+        mode: 'mock',
+        requestId: null,
+        audioSeconds: 0,
+        duplicate: false,
+        error: '',
+      });
+      setKaiState('idle');
       executedActionIdsRef.current = new Set();
     }
     setError('');
@@ -395,6 +421,7 @@ export function useSharedKairoChat({
 
       inFlightRef.current = true;
       setIsLoading(true);
+      setKaiState('thinking');
       setError('');
       setLastFailedPrompt('');
 
@@ -484,6 +511,8 @@ export function useSharedKairoChat({
               time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
             },
           ]);
+          setKaiState('responding');
+          setTimeout(() => setKaiState((curr) => (curr === 'responding' ? 'idle' : curr)), 1200);
           sound.playClick?.();
         } else {
           // General KAIRO AI (Gemini / Groq failover; tool calls become confirmation proposals)
@@ -519,11 +548,14 @@ export function useSharedKairoChat({
               time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
             },
           ]);
+          setKaiState('responding');
+          setTimeout(() => setKaiState((curr) => (curr === 'responding' ? 'idle' : curr)), 1200);
           sound.playClick?.();
         }
       } catch (err) {
         const errMsg = err?.message || 'Unable to reach AI service right now.';
         setError(errMsg);
+        setKaiState('error');
         setLastFailedPrompt(prompt);
         setMessages((prev) => [
           ...prev,
@@ -1073,6 +1105,8 @@ export function useSharedKairoChat({
             date: merged.date,
           },
         ]);
+        setKaiState('success');
+        setTimeout(() => setKaiState((curr) => (curr === 'success' ? 'idle' : curr)), 1500);
         sound.playComplete?.();
         return {
           ok: true,
@@ -1098,6 +1132,130 @@ export function useSharedKairoChat({
     [updateProposalStatus]
   );
 
+  // ── Phase 3 Multilingual Voice Intelligence (Saaras v4) ────────────────────
+  const voiceReqCounterRef = useRef(0);
+
+  const setVoiceActivityState = useCallback((nextKaiState) => {
+    setKaiState(nextKaiState);
+  }, []);
+
+  const clearVoiceTranscript = useCallback(() => {
+    setVoiceState({
+      status: 'idle',
+      transcript: '',
+      detectedLanguage: null,
+      sttMode: 'transcribe',
+      model: 'saaras:v4',
+      mode: 'mock',
+      requestId: null,
+      audioSeconds: 0,
+      duplicate: false,
+      error: '',
+    });
+    setKaiState((curr) => (['recording', 'listening', 'transcribing', 'error'].includes(curr) ? 'idle' : curr));
+  }, []);
+
+  const updateVoiceTranscript = useCallback((nextText) => {
+    setVoiceState((prev) => ({ ...prev, transcript: String(nextText ?? '') }));
+  }, []);
+
+  const transcribeVoiceBlob = useCallback(
+    async ({ blob, mimeType = 'audio/webm', simulateScenario = '' } = {}) => {
+      if (!blob) return { ok: false, error: 'No audio recording captured.' };
+      if (voiceState.status === 'transcribing') {
+        return { ok: false, error: 'Transcription already in progress.' };
+      }
+
+      voiceReqCounterRef.current += 1;
+      const reqId = `stt_${Date.now()}_${voiceReqCounterRef.current}`;
+
+      setVoiceState((prev) => ({
+        ...prev,
+        status: 'transcribing',
+        error: '',
+        requestId: reqId,
+      }));
+      setKaiState('transcribing');
+
+      try {
+        const token = await getAuthToken();
+        const form = new FormData();
+        const ext = String(mimeType || '').includes('mp4')
+          ? 'mp4'
+          : String(mimeType || '').includes('ogg')
+            ? 'ogg'
+            : String(mimeType || '').includes('wav')
+              ? 'wav'
+              : 'webm';
+        form.append('file', blob, `voice-question.${ext}`);
+        form.append('mime_type', mimeType || 'audio/webm');
+        form.append('language', learningProfile.language || 'en');
+        form.append('subject_hint', learningProfile.subject || '');
+        form.append('request_id', reqId);
+        if (simulateScenario) form.append('simulate_scenario', simulateScenario);
+
+        const res = await fetch('/api/sarvam/stt', {
+          method: 'POST',
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+          body: form,
+        });
+        const data = await res.json().catch(() => ({}));
+
+        if (data.budgetSnapshot) {
+          setSarvamStatus((prev) => ({ ...prev, budget: data.budgetSnapshot }));
+        }
+
+        if (!res.ok) {
+          const errMsg = data.error || `Speech transcription failed (${res.status})`;
+          setVoiceState((prev) => ({
+            ...prev,
+            status: 'error',
+            error: errMsg,
+          }));
+          setKaiState('error');
+          return { ok: false, error: errMsg };
+        }
+
+        setVoiceState({
+          status: 'review',
+          transcript: data.transcript || '',
+          detectedLanguage: data.detectedLanguage || null,
+          sttMode: data.sttMode || 'transcribe',
+          model: data.model || 'saaras:v4',
+          mode: data.mode || 'mock',
+          requestId: data.requestId || reqId,
+          audioSeconds: data.usage?.audioSeconds || data.audioSeconds || 1,
+          duplicate: Boolean(data.duplicate),
+          error: '',
+        });
+        setKaiState('idle');
+        sound.playClick?.();
+        return { ok: true, transcript: data.transcript };
+      } catch (err) {
+        const msg = err?.message || 'Unable to transcribe audio recording.';
+        setVoiceState((prev) => ({
+          ...prev,
+          status: 'error',
+          error: msg,
+        }));
+        setKaiState('error');
+        return { ok: false, error: msg };
+      }
+    },
+    [voiceState.status, learningProfile.language, learningProfile.subject]
+  );
+
+  const confirmAndSendVoiceTranscript = useCallback(
+    async (explicitText = null) => {
+      const text = String(explicitText ?? voiceState.transcript ?? '').trim();
+      if (!text) return { ok: false, error: 'Transcript is empty.' };
+      clearVoiceTranscript();
+      await sendMessage(text);
+      return { ok: true };
+    },
+    [voiceState.transcript, clearVoiceTranscript, sendMessage]
+  );
+
   const compactStats = buildCompactLearningContext({
     activeDeskTab,
     selectedDate,
@@ -1114,6 +1272,13 @@ export function useSharedKairoChat({
     setPreferredProvider,
     learningProfile,
     updateLearningProfile,
+    kaiState,
+    voiceState,
+    setVoiceActivityState,
+    transcribeVoiceBlob,
+    updateVoiceTranscript,
+    clearVoiceTranscript,
+    confirmAndSendVoiceTranscript,
     messages,
     confirmedActions,
     attachedPdf,
