@@ -50,9 +50,12 @@ function buildTestMono16kWavBuffer(durationSec = 1.0) {
   return buf;
 }
 
+export const IS_ECHO_ENABLED =
+  String(import.meta.env?.VITE_ECHO_ENABLED || '').trim().toLowerCase() === 'true';
+
 export default function EchoDevicesPanel({ onNoteIngested }) {
   const [devices, setDevices] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(IS_ECHO_ENABLED);
   const [error, setError] = useState('');
   const [deviceName, setDeviceName] = useState('');
   const [deviceIdent, setDeviceIdent] = useState('');
@@ -81,6 +84,11 @@ export default function EchoDevicesPanel({ onNoteIngested }) {
   };
 
   const fetchDevices = useCallback(async () => {
+    if (!IS_ECHO_ENABLED) {
+      setDevices([]);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     setError('');
     try {
@@ -109,7 +117,7 @@ export default function EchoDevicesPanel({ onNoteIngested }) {
 
   const handleRegister = async (e) => {
     e.preventDefault();
-    if (!deviceName.trim() || registering) return;
+    if (!IS_ECHO_ENABLED || !deviceName.trim() || registering) return;
     setRegistering(true);
     setError('');
     setRevealedToken(null);
@@ -253,6 +261,22 @@ export default function EchoDevicesPanel({ onNoteIngested }) {
 
   return (
     <div className="space-y-4 font-mono text-xs">
+      {!IS_ECHO_ENABLED && (
+        <div
+          role="status"
+          className="border-2 border-[var(--kairo-accent)] bg-[var(--kairo-today-bg)] text-[var(--kairo-fg)] rounded-[var(--kairo-radius)] p-3 space-y-1 shadow-[var(--kairo-shadow-sm)]"
+        >
+          <div className="font-pixel text-[11px] font-bold text-[var(--kairo-accent)]">
+            KAIRO ECHO DISABLED (HARDWARE STANDBY)
+          </div>
+          <p className="text-[11px] leading-relaxed">
+            Echo device pairing and live voice ingestion remain disabled until the ESP32-C3 hardware
+            unit is ready. Manual Notes Desk, Quick Notes, and Task Plans operate normally without
+            Echo.
+          </p>
+        </div>
+      )}
+
       {error && (
         <div
           role="alert"
@@ -306,21 +330,30 @@ export default function EchoDevicesPanel({ onNoteIngested }) {
           <input
             type="text"
             required
+            disabled={!IS_ECHO_ENABLED}
             value={deviceName}
             onChange={(e) => setDeviceName(e.target.value)}
             placeholder="Device Name (e.g. Desk Echo)"
-            className="border border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] px-2.5 py-1.5 bg-[var(--kairo-surface)]"
+            className="border border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] px-2.5 py-1.5 bg-[var(--kairo-surface)] disabled:opacity-60"
           />
           <input
             type="text"
+            disabled={!IS_ECHO_ENABLED}
             value={deviceIdent}
             onChange={(e) => setDeviceIdent(e.target.value)}
             placeholder="Optional Hardware ID (e.g. echo-c3-01)"
-            className="border border-[var(--kairo-border-subtle)] rounded-[var(--kairo-radius)] px-2.5 py-1.5 bg-[var(--kairo-surface)]"
+            className="border border-[var(--kairo-border-subtle)] rounded-[var(--kairo-radius)] px-2.5 py-1.5 bg-[var(--kairo-surface)] disabled:opacity-60"
           />
-          <RetroButton type="submit" variant="primary" size="sm" disabled={registering}>
+          <RetroButton
+            type="submit"
+            variant="primary"
+            size="sm"
+            disabled={!IS_ECHO_ENABLED || registering}
+          >
             <Plus className="w-3.5 h-3.5" />
-            <span>{registering ? 'Pairing…' : 'Register & Generate Token'}</span>
+            <span>
+              {!IS_ECHO_ENABLED ? 'Hardware Standby' : registering ? 'Pairing…' : 'Register & Generate Token'}
+            </span>
           </RetroButton>
         </div>
       </form>
@@ -468,8 +501,8 @@ export default function EchoDevicesPanel({ onNoteIngested }) {
               onChange={(e) => setTestWavFile(e.target.files?.[0] || null)}
               className="text-[11px]"
             />
-            <RetroButton type="submit" size="xs" variant="accent" disabled={testBusy}>
-              {testBusy ? 'Uploading…' : 'Send Test WAV'}
+            <RetroButton type="submit" size="xs" variant="accent" disabled={!IS_ECHO_ENABLED || testBusy}>
+              {!IS_ECHO_ENABLED ? 'Standby Mode' : testBusy ? 'Uploading…' : 'Send Test WAV'}
             </RetroButton>
           </div>
           {testResponse && (

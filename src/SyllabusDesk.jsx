@@ -21,6 +21,7 @@ import RetroButton from './components/ui/RetroButton';
 import DropdownMenu from './components/ui/DropdownMenu';
 import EmptyState from './components/ui/EmptyState';
 import ModuleNotesButton from './components/ui/ModuleNotesButton';
+import { saveSyllabusSchedule } from './utils/studySchedule';
 import { generateUuid } from './utils/csv';
 import { importCurriculumCsvFile } from './utils/curriculumImport';
 import {
@@ -146,6 +147,8 @@ export default function SyllabusDesk({
   const [editingNoteKey, setEditingNoteKey] = useState(null);
   const [noteUrlInput, setNoteUrlInput] = useState('');
   const [isSavingNote, setIsSavingNote] = useState(false);
+  const [savingScheduleIds, setSavingScheduleIds] = useState(() => new Set());
+  const pendingScheduleIds = useRef(new Set());
 
   const [newSubject, setNewSubject] = useState('');
   const [newModule, setNewModule] = useState('');
@@ -347,18 +350,25 @@ export default function SyllabusDesk({
 
   const handleSetScheduledDate = async (item, rawDate) => {
     const nextDate = rawDate && rawDate.trim() ? rawDate.trim() : null;
+    if (pendingScheduleIds.current.has(item.id)) return;
+    pendingScheduleIds.current.add(item.id);
+    setSavingScheduleIds(new Set(pendingScheduleIds.current));
+    setErrorMessage('');
     sound.playClick();
 
-    updateLocalAndState((prev) =>
-      prev.map((s) => (s.id === item.id ? { ...s, scheduled_date: nextDate } : s))
-    );
-
-    if (supabase) {
-      try {
-        await supabase.from('syllabus').update({ scheduled_date: nextDate }).eq('id', item.id);
-      } catch (err) {
-        console.error('Supabase scheduled_date update error:', err);
-      }
+    try {
+      const savedDate = supabase
+        ? await saveSyllabusSchedule(supabase, item.id, nextDate)
+        : nextDate;
+      updateLocalAndState((prev) =>
+        prev.map((s) => (s.id === item.id ? { ...s, scheduled_date: savedDate } : s))
+      );
+    } catch (err) {
+      setErrorMessage(err?.message || 'Unable to save study date.');
+      console.error('Supabase scheduled_date update error:', err);
+    } finally {
+      pendingScheduleIds.current.delete(item.id);
+      setSavingScheduleIds(new Set(pendingScheduleIds.current));
     }
   };
 
@@ -1209,6 +1219,8 @@ Database Systems,Module 1: Normalization,Lossless Decomposition and Dependency P
                                         <input
                                           type="date"
                                           value={schedVal}
+                                          disabled={savingScheduleIds.has(item.id)}
+                                          aria-busy={savingScheduleIds.has(item.id)}
                                           onChange={(e) =>
                                             handleSetScheduledDate(item, e.target.value)
                                           }

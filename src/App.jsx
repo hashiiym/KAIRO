@@ -1,8 +1,9 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import RetroMenuBar from './components/RetroMenuBar';
 import RetroWindow from './components/RetroWindow';
 import TaskDesk from './components/TaskDesk';
 import CalendarDesk from './components/CalendarDesk';
+import { findMatchingClassroomTopic, buildStudyTasks, saveStudyCompletion, applyStudyCompletion } from './utils/studySchedule';
 import TaskModal from './components/TaskModal';
 import AuthModal from './components/AuthModal';
 import GoogleSyncModal from './components/GoogleSyncModal';
@@ -208,6 +209,17 @@ export default function App() {
   });
   const [classroomTarget, setClassroomTarget] = useState(null);
   const [moduleNotes, setModuleNotes] = useState(() => readLocalModuleNotesCache());
+
+  const studyTasks = useMemo(
+    () => buildStudyTasks(classroomItems, syllabusItems, supabaseUserId),
+    [classroomItems, syllabusItems, supabaseUserId]
+  );
+  const taskDeskCount = tasks.length + studyTasks.length;
+  const taskDeskPending = tasks.filter(t => !t.completed).length +
+    studyTasks.filter(t => !t.completed).length;
+  const pendingStudyWrites = useRef(new Set());
+  const currentStudyOwner = useRef(supabaseUserId);
+  currentStudyOwner.current = supabaseUserId;
 
   const isViewSelectorOpen = activeMenu === 'workspace-nav';
 
@@ -436,6 +448,16 @@ export default function App() {
 
   const handleOpenClassroomTopic = (lectureItem) => {
     if (!lectureItem) return;
+    if (lectureItem.calendarSource === 'syllabus') {
+      // Syllabus and Classroom rows have independent IDs and may not both exist.
+      const match = findMatchingClassroomTopic(lectureItem, classroomItems);
+      if (!match) {
+        setClassroomTarget(null);
+        setActiveDeskTab('syllabus');
+        return;
+      }
+      lectureItem = match;
+    }
     setClassroomTarget({
       subject: lectureItem.subject,
       topicId: lectureItem.id,
@@ -455,6 +477,46 @@ export default function App() {
   const handleRequestNotification = async () => {
     const result = await notifications.requestPermission();
     setNotificationPermission(result);
+  };
+
+  const handleOpenStudyTask = (task) => {
+    if (task.calendarSource === 'syllabus') {
+      setClassroomTarget(null);
+      setActiveDeskTab('syllabus');
+    } else {
+      handleOpenClassroomTopic({ ...task, id: task.sourceId });
+    }
+  };
+
+  const handleToggleStudyTask = async (task, completed) => {
+    if (!supabase || !task?.studySources?.length ||
+        task.studySources.some(source => source.user_id !== currentStudyOwner.current)) {
+      window.alert('Sign in to update your study schedule.');
+      return false;
+    }
+    const owner = currentStudyOwner.current;
+    const keys = task.studySources.map(source => source.table + ':' + source.id);
+    if (keys.some(key => pendingStudyWrites.current.has(key))) return false;
+    keys.forEach(key => pendingStudyWrites.current.add(key));
+    try {
+      const results = await Promise.allSettled(task.studySources.map(source =>
+        saveStudyCompletion(supabase, source, completed)
+      ));
+      if (owner !== currentStudyOwner.current) return false;
+      const saved = results.filter(result => result.status === 'fulfilled').map(result => result.value);
+      const syllabus = saved.filter(source => source.table === 'syllabus');
+      const classroom = saved.filter(source => source.table === 'classroom');
+      if (syllabus.length) setSyllabusItems(prev => syllabus.reduce(applyStudyCompletion, prev));
+      if (classroom.length) setClassroomItems(prev => classroom.reduce(applyStudyCompletion, prev));
+      if (saved.length !== results.length) {
+        const failure = results.find(result => result.status === 'rejected');
+        window.alert('Not all study records were updated. ' + (failure?.reason?.message || 'Please retry.'));
+        return false;
+      }
+      return true;
+    } finally {
+      keys.forEach(key => pendingStudyWrites.current.delete(key));
+    }
   };
 
   const handleUpdateTask = async (id, updates) => {
@@ -961,7 +1023,7 @@ export default function App() {
               >
                 <span>TASKS</span>
                 <span className="font-mono text-[10px] opacity-85">
-                  ({tasks.filter((t) => !t.completed).length})
+                  ({taskDeskPending})
                 </span>
               </button>
               <button
@@ -996,9 +1058,9 @@ export default function App() {
               <div className="lg:pr-1">
                 <RetroWindow
                   title="TASK DESK"
-                  subtitle={`${tasks.filter((t) => !t.completed).length} PENDING`}
+                  subtitle={`${taskDeskPending} PENDING`}
                   icon="☑"
-                  statusText={`${tasks.length} tasks · cloud sync ready`}
+                  statusText={`${taskDeskCount} tasks · cloud sync ready`}
                   headerActions={
                     <RetroButton variant="accent" size="xs" onClick={handleOpenNewTask}>
                       <Plus className="w-3 h-3" />
@@ -1011,6 +1073,9 @@ export default function App() {
                     taskSeries={taskSeries}
                     onTaskSeriesChange={setTaskSeries}
                     onNewPlan={handleOpenNewPlan}
+                    studyTasks={studyTasks}
+                    onToggleStudyTask={handleToggleStudyTask}
+                    onOpenStudyTask={handleOpenStudyTask}
                     onImportTasks={handleImportTasks}
                     onUpdateTask={handleUpdateTask}
                     onDeleteTask={handleDeleteTask}
@@ -1062,7 +1127,9 @@ export default function App() {
                     tasks={tasks}
                     googleEvents={googleEvents}
                     classroomItems={classroomItems}
-                    onOpenClassroomTopic={handleOpenClassroomTopic}
+                    syllabusItems={syllabusItems}
+                    studyTasks={studyTasks}
+                    onOpenClassroomTopic={handleOpenStudyTask}
                     activeView={activeCalendarView}
                     setActiveView={setActiveCalendarView}
                     selectedDate={selectedDate}
@@ -1084,9 +1151,9 @@ export default function App() {
         {activeDeskTab === 'tasks' && (
           <RetroWindow
             title="TASK DESK"
-            subtitle={`${tasks.filter((t) => !t.completed).length} PENDING`}
+            subtitle={`${taskDeskPending} PENDING`}
             icon="☑"
-            statusText={`${tasks.length} tasks · cloud sync ready`}
+            statusText={`${taskDeskCount} tasks · cloud sync ready`}
             headerActions={
               <RetroButton variant="accent" size="xs" onClick={handleOpenNewTask}>
                 <Plus className="w-3 h-3" />
@@ -1099,6 +1166,9 @@ export default function App() {
               taskSeries={taskSeries}
               onTaskSeriesChange={setTaskSeries}
               onNewPlan={handleOpenNewPlan}
+              studyTasks={studyTasks}
+              onToggleStudyTask={handleToggleStudyTask}
+              onOpenStudyTask={handleOpenStudyTask}
               onImportTasks={handleImportTasks}
               onUpdateTask={handleUpdateTask}
               onDeleteTask={handleDeleteTask}
@@ -1131,7 +1201,9 @@ export default function App() {
               tasks={tasks}
               googleEvents={googleEvents}
               classroomItems={classroomItems}
-              onOpenClassroomTopic={handleOpenClassroomTopic}
+              syllabusItems={syllabusItems}
+              studyTasks={studyTasks}
+              onOpenClassroomTopic={handleOpenStudyTask}
               activeView={activeCalendarView}
               setActiveView={setActiveCalendarView}
               selectedDate={selectedDate}

@@ -40,6 +40,9 @@ export default function TaskDesk({
   taskSeries = [],
   onTaskSeriesChange,
   onNewPlan,
+  studyTasks = [],
+  onToggleStudyTask,
+  onOpenStudyTask,
   onImportTasks,
   onUpdateTask,
   onDeleteTask,
@@ -57,11 +60,15 @@ export default function TaskDesk({
 }) {
   const editHandler = onEditTask || onOpenEdit;
 
-  const [tasks, setTasks] = useState(initialTasks || []);
+  // Study rows are derived views only; never send them to ordinary task storage.
+  const [regularTasks, setTasks] = useState(initialTasks || []);
   const [deskSection, setDeskSection] = useState('tasks'); // 'tasks' | 'plans'
   useEffect(() => {
     setTasks(initialTasks || []);
   }, [initialTasks]);
+  const tasks = useMemo(() => [...regularTasks, ...studyTasks], [regularTasks, studyTasks]);
+  const pendingStudyRef = useRef(new Set());
+  const [pendingStudyIds, setPendingStudyIds] = useState(() => new Set());
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTag, setSelectedTag] = useState(() => {
@@ -82,7 +89,7 @@ export default function TaskDesk({
   const fileInputRef = useRef(null);
 
   const allAvailableTags = useMemo(() => {
-    const customTags = tasks.map((t) => normalizeTag(t.tag)).filter(Boolean);
+    const customTags = tasks.flatMap(t => t.isStudyTask ? t.studySources.map(source => source.table === 'classroom' ? '#CLASS' : '#SYLLABUS') : [normalizeTag(t.tag)]).filter(Boolean);
     const presetTags = TAG_OPTIONS.map((t) => normalizeTag(t));
     return Array.from(new Set([...presetTags, ...customTags]));
   }, [tasks]);
@@ -121,8 +128,8 @@ export default function TaskDesk({
 
     const tasksToRetag =
       selectedTag !== '#ALL' && selectedTag !== 'ALL'
-        ? tasks.filter((t) => normalizeTag(t.tag) === normalizeTag(selectedTag))
-        : tasks.filter((t) => normalizeTag(t.tag) === '#CSV');
+        ? regularTasks.filter((t) => normalizeTag(t.tag) === normalizeTag(selectedTag))
+        : regularTasks.filter((t) => normalizeTag(t.tag) === '#CSV');
 
     if (tasksToRetag.length === 0) {
       alert(`No tasks found with tag ${selectedTag !== '#ALL' ? selectedTag : '#CSV'}.`);
@@ -165,6 +172,20 @@ export default function TaskDesk({
 
   const handleToggle = async (task) => {
     const nextCompleted = !task.completed;
+    if (task.isStudyTask) {
+      if (pendingStudyRef.current.has(task.id)) return;
+      pendingStudyRef.current.add(task.id);
+      setPendingStudyIds(new Set(pendingStudyRef.current));
+      try {
+        if (await onToggleStudyTask?.(task, nextCompleted)) {
+          if (nextCompleted) sound.playComplete(); else sound.playClick();
+        }
+      } finally {
+        pendingStudyRef.current.delete(task.id);
+        setPendingStudyIds(new Set(pendingStudyRef.current));
+      }
+      return;
+    }
     if (nextCompleted) {
       sound.playComplete();
       const pendingOthers = tasks.filter((t) => t.id !== task.id && !t.completed);
@@ -200,7 +221,7 @@ export default function TaskDesk({
     onDeleteTask?.(id);
   };
 
-  const handleExportJson = () => exportTasksToJson(tasks);
+  const handleExportJson = () => exportTasksToJson(regularTasks);
 
   const handleTagSelect = (tag) => {
     setSelectedTag(tag);
@@ -209,12 +230,16 @@ export default function TaskDesk({
     onSelectCategory?.(tag);
   };
 
-  const todayStr = useMemo(() => new Date().toISOString().split('T')[0], []);
+  const now = new Date();
+  const todayStr = [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-');
 
   const filteredTasks = useMemo(() => {
     return tasks.filter((task) => {
       if (selectedTag && selectedTag !== '#ALL' && selectedTag !== 'ALL') {
-        if (normalizeTag(task.tag) !== normalizeTag(selectedTag)) return false;
+        const matches = task.isStudyTask
+          ? task.studySources.some(source => normalizeTag(source.table === 'classroom' ? '#CLASS' : '#SYLLABUS') === normalizeTag(selectedTag))
+          : normalizeTag(task.tag) === normalizeTag(selectedTag);
+        if (!matches) return false;
       }
 
       if (viewFilter === 'today' && task.date !== todayStr) return false;
@@ -294,6 +319,8 @@ export default function TaskDesk({
         <button
           type="button"
           onClick={() => handleToggle(task)}
+          disabled={pendingStudyIds.has(task.id)}
+          aria-busy={pendingStudyIds.has(task.id)}
           className="min-w-[40px] min-h-[40px] -m-2.5 md:m-0 md:min-w-0 md:min-h-0 md:mt-0.5 md:w-4 md:h-4 flex items-center justify-center shrink-0 cursor-pointer group"
           aria-label={task.completed ? `Mark "${task.title}" pending` : `Complete "${task.title}"`}
         >
@@ -315,6 +342,13 @@ export default function TaskDesk({
               task.completed ? 'line-through text-[var(--kairo-muted)]' : 'text-[var(--kairo-fg)]'
             }`}
           >
+            {task.isStudyTask && (
+              <span className="inline-block align-middle mr-1.5 px-1 py-0.5 text-[9px] leading-none font-bold bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)] rounded-[2px]">
+                {task.studySources.some(source => source.table === 'classroom') && '[CLASS]'}
+                {task.studySources.some(source => source.table === 'classroom') && task.studySources.some(source => source.table === 'syllabus') && ' '}
+                {task.studySources.some(source => source.table === 'syllabus') && '[SYLLABUS]'}
+              </span>
+            )}
             {task.title}
           </div>
 
@@ -322,14 +356,16 @@ export default function TaskDesk({
             <span className={isOverdue ? 'text-[var(--kairo-accent)] font-bold' : isToday ? 'text-[var(--kairo-fg)] font-semibold' : ''}>
               {metaParts[0]}
             </span>
-            {metaParts.slice(1, -1).map((part, i) => (
+            {!task.isStudyTask && metaParts.slice(1, -1).map((part, i) => (
               <React.Fragment key={i}>
                 <span aria-hidden="true">·</span>
                 <span>{part}</span>
               </React.Fragment>
             ))}
-            <span aria-hidden="true">·</span>
-            <span className={priorityDot}>{priorityUpper}</span>
+            {!task.isStudyTask && <>
+              <span aria-hidden="true">·</span>
+              <span className={priorityDot}>{priorityUpper}</span>
+            </>}
           </div>
 
           {task.notes && (
@@ -362,14 +398,15 @@ export default function TaskDesk({
                 onClick={() => {
                   sound.playClick();
                   close();
-                  editHandler?.(task);
+                  if (task.isStudyTask) onOpenStudyTask?.(task);
+                  else editHandler?.(task);
                 }}
                 className="w-full text-left px-3 py-1.5 hover:bg-[var(--kairo-primary)] hover:text-[var(--kairo-primary-fg)] flex items-center gap-2 cursor-pointer"
               >
                 <Edit3 className="w-3.5 h-3.5" />
-                <span>Edit Task</span>
+                <span>{task.isStudyTask ? 'Open Study Topic' : 'Edit Task'}</span>
               </button>
-              <button
+              {!task.isStudyTask && <button
                 type="button"
                 onClick={(e) => {
                   close();
@@ -379,7 +416,7 @@ export default function TaskDesk({
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 <span>Delete</span>
-              </button>
+              </button>}
             </>
           )}
         </DropdownMenu>
@@ -426,7 +463,7 @@ export default function TaskDesk({
       {deskSection === 'plans' ? (
         <TaskPlansView
           plans={taskSeries}
-          tasks={tasks}
+          tasks={regularTasks}
           onPlansChange={onTaskSeriesChange}
           onToggleTask={handleToggle}
           onEditTask={editHandler}
@@ -569,7 +606,7 @@ export default function TaskDesk({
                     <Download className="w-3.5 h-3.5" />
                     <span>Export JSON</span>
                   </button>
-                  {stats.completed > 0 && (
+                  {regularTasks.some(t => t.completed) && (
                     <button
                       type="button"
                       onClick={() => {
@@ -580,7 +617,7 @@ export default function TaskDesk({
                       className="w-full text-left px-3 py-1.5 hover:bg-[var(--kairo-primary)] hover:text-[var(--kairo-primary-fg)] flex items-center gap-2 cursor-pointer"
                     >
                       <CheckSquare className="w-3.5 h-3.5" />
-                      <span>Clear Completed ({stats.completed})</span>
+                      <span>Clear Completed ({regularTasks.filter(t => t.completed).length})</span>
                     </button>
                   )}
                   <div className="border-t border-[var(--kairo-border-subtle)] my-1" />
@@ -593,7 +630,7 @@ export default function TaskDesk({
                     className="w-full text-left px-3 py-1.5 text-[var(--kairo-danger)] hover:bg-[var(--kairo-danger)] hover:text-white flex items-center gap-2 cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
-                    <span>Wipe All Tasks…</span>
+                    <span>{studyTasks.length ? 'Wipe Regular Tasks…' : 'Wipe All Tasks…'}</span>
                   </button>
                 </>
               )}

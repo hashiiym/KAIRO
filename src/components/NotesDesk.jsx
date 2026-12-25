@@ -19,7 +19,7 @@ import RetroButton from './ui/RetroButton';
 import Tabs from './ui/Tabs';
 import EmptyState from './ui/EmptyState';
 import Modal from './ui/Modal';
-import EchoDevicesPanel from './EchoDevicesPanel';
+import EchoDevicesPanel, { IS_ECHO_ENABLED } from './EchoDevicesPanel';
 import { sound } from '../utils/audio';
 import { generateUuid } from '../utils/csv';
 import {
@@ -347,13 +347,19 @@ export default function NotesDesk({
           onChange={setSectionTab}
           items={[
             { id: 'library', label: 'Notes', icon: <FileText className="w-3 h-3" /> },
-            { id: 'echo', label: 'Echo Devices', icon: <Cpu className="w-3 h-3" /> },
+            {
+              id: 'echo',
+              label: IS_ECHO_ENABLED ? 'Echo Devices' : 'Echo (Standby)',
+              icon: <Cpu className="w-3 h-3" />,
+            },
           ]}
         />
         <span className="text-[11px] font-mono text-[var(--kairo-muted)]">
           {sectionTab === 'library'
             ? 'Manual drafts & [ECHO] voice transcripts'
-            : 'ESP32-C3 + INMP441 device pairing & transcript ingestion'}
+            : IS_ECHO_ENABLED
+              ? 'ESP32-C3 + INMP441 device pairing & transcript ingestion'
+              : 'KAIRO Echo hardware standby (disabled until ESP32 device is ready)'}
         </span>
       </div>
 

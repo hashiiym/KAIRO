@@ -4,6 +4,10 @@ import { createClient } from '@supabase/supabase-js';
 export const DEFAULT_MAX_BYTES = Number(process.env.ECHO_MAX_BYTES) || 3_500_000; // Under Vercel's 4.5MB limit
 export const DEFAULT_MAX_DURATION_SEC = Number(process.env.ECHO_MAX_DURATION_SEC) || 65;
 
+export function isEchoHardwareEnabled(env = process.env) {
+  return String(env?.ECHO_ENABLED || '').trim().toLowerCase() === 'true';
+}
+
 export function getServiceSupabase() {
   const url = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || '';
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';

@@ -5,6 +5,7 @@ import {
   extractBearerToken,
   getServiceSupabase,
   hashEchoToken,
+  isEchoHardwareEnabled,
   parseAndValidateWav,
   parseMultipartBuffer,
   readRawBodyBuffer,
@@ -70,6 +71,14 @@ async function transcribeWithGroq({ wavBuffer, model, languageHint }) {
 export default async function handler(req, res, deps = {}) {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method Not Allowed' });
+  }
+
+  const echoEnabled = deps.echoEnabled ?? isEchoHardwareEnabled();
+  if (!echoEnabled) {
+    return res.status(503).json({
+      error: 'KAIRO Echo is disabled while hardware is in standby (ECHO_ENABLED=false).',
+      disabled: true,
+    });
   }
 
   const adminClient = deps.adminClient || getServiceSupabase();

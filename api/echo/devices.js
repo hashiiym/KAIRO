@@ -4,6 +4,7 @@ import {
   generateEchoToken,
   getServiceSupabase,
   hashEchoToken,
+  isEchoHardwareEnabled,
 } from './_shared.js';
 
 async function authenticateUserJwt(req, adminClient) {
@@ -35,8 +36,16 @@ function parseJsonBody(req) {
   return {};
 }
 
-export default async function handler(req, res) {
-  const adminClient = getServiceSupabase();
+export default async function handler(req, res, deps = {}) {
+  const echoEnabled = deps.echoEnabled ?? isEchoHardwareEnabled();
+  if (!echoEnabled) {
+    return res.status(503).json({
+      error: 'KAIRO Echo is disabled while hardware is in standby (ECHO_ENABLED=false).',
+      disabled: true,
+    });
+  }
+
+  const adminClient = deps.adminClient || getServiceSupabase();
   if (!adminClient) {
     return res.status(503).json({
       error:
