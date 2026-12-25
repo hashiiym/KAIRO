@@ -19,6 +19,7 @@ import HabitDesk from './components/HabitDesk';
 import SpotifyMiniPlayer from './components/SpotifyMiniPlayer';
 import QuickNotesWindow from './components/QuickNotesWindow';
 import { useSpotify } from './hooks/useSpotify';
+import { useSharedKairoChat } from './utils/chatStore';
 import RetroButton from './components/ui/RetroButton';
 import { storage, supabase } from './utils/storage';
 import { notifications } from './utils/notifications';
@@ -222,6 +223,15 @@ export default function App() {
   currentStudyOwner.current = supabaseUserId;
 
   const isViewSelectorOpen = activeMenu === 'workspace-nav';
+
+  // Shared application-level chat store (consumed by ChatDesk in Phase 1 & KAI companion in Phase 6)
+  const sharedChat = useSharedKairoChat({
+    authUserId: supabaseUserId,
+    activeDeskTab,
+    selectedDate,
+    classroomItems,
+    tasks,
+  });
 
   // Close workspace view selector on outside click, Escape, or arrow keys
   useEffect(() => {
@@ -1344,6 +1354,7 @@ export default function App() {
         isOpen={isChatOpen}
         onClose={() => setIsChatOpen(false)}
         setTasks={setTasks}
+        chatState={sharedChat}
       />
 
       <PowerNapOverlay

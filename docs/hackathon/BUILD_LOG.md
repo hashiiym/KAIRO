@@ -1,0 +1,78 @@
+# KAIRO × Sarvam AI — Hackathon Build Log
+
+**Project:** KAIRO Skill Coach  
+**AI Companion:** KAI (`KAI-01`)  
+**Track:** Sarvam AI Year-End Hackathon 2026 — Track 04 (Learn a New Skill)  
+**Branch:** `feature/sarvam-skill-coach`  
+**Verified Baseline Commit:** `2ec2d2d` (synchronized with `origin/main` `e8d37d4` + open PR `#16` `feature/kairo-smart-plans-and-echo`)  
+
+---
+
+## 1. Eligibility & Attribution Disclosure (Transparent Boundary)
+
+KAIRO is an existing learning and productivity workstation expanded here for the hackathon. Pre-existing functionality **must not** be represented as built during the hackathon. Organizer confirmation regarding existing-project eligibility remains pending (`UNCONFIRMED — verify with Sarvam AI Year-End Hackathon organizers before submission`).
+
+### Pre-Existing KAIRO Features (Before Hackathon Branch `feature/sarvam-skill-coach`)
+- Core React + Vite + Supabase + Vercel workstation ([App.jsx](../../src/App.jsx))
+- Task Desk, Single Tasks, Recurring Tasks, Sequential Task Plans & Deterministic Plan Analytics
+- Calendar Desk (Month/Week/Day, `[C]` / `[S]` study badges, Google Calendar OAuth sync)
+- Classroom (`CourseDesk.jsx`, YouTube caching), Syllabus Desk, and Module Google Drive PDF Notes
+- Habit Desk (30/31-day matrix + mobile views + streaks)
+- Unified Notes Desk (`[TEXT]` / `[ECHO]` labels) & Floating Quick Notes
+- KAIRO Echo backend stubs (intentionally **disabled in hardware standby**: `VITE_ECHO_ENABLED=false`, `ECHO_ENABLED=false`)
+- Spotify Mini-Player (prototype / policy gate `false`), Pomodoro Timer, Power Nap, Theme System (`american-retro`, `classic-mono`, `midnight-retro`)
+- General-purpose `KAIRO AI` terminal (`Gemini 2.5 Flash` + `Groq Llama 3.3` via `/api/chat`)
+
+### Hackathon-Specific Functionality (Built on `feature/sarvam-skill-coach`)
+- **Phase 0:** Branch synchronization audit, approved `KAI-01` reference archival (`docs/hackathon/references/kai-01-reference.png`), Phase 6 React/SVG integration spec, and persistent build documentation.
+- **Phase 1 — Sarvam AI Core (In Progress):**
+  - Modular Sarvam AI V2 Chat Completions backend (`/api/skill-coach`, verified endpoint `https://api.sarvam.ai/v2/chat/completions`, `sarvam-105b`, `api-subscription-key` header)
+  - Strict Supabase auth + concurrency-safe server credit ledger & protected reserve (`400` / `1,000` credits reserved for final testing/judging; `100` credit cap for Phase 1)
+  - Deterministic zero-credit Mock Development Mode (`SARVAM_MOCK_MODE=true`) exercising identical normalization and error pipelines
+  - Shared application-level chat store (`src/utils/chatStore.js`) decoupled for future Phase 6 floating `KAI-01` companion reuse
+  - `SKILL COACH (SARVAM)` mode inside `ChatDesk.jsx` with English / Malayalam / mixed Manglish tutoring preferences and compact context builder
+  - Editable Action Confirmation Cards replacing immediate AI task/topic writes (`Create Task` + `Schedule Topic` with idempotency protection and ambiguous date detection)
+
+---
+
+## 2. Database Status & Migrations
+
+- **Baseline Migration Verified (`20261223_smart_plans_notes_echo.sql`):** Verified live on Supabase (`tasks` extended columns, `task_series`, `notes`, `echo_devices`, `echo_device_credentials`, `echo_ingestions`, `syllabus`, `classroom`, `habits` reachable).
+- **Phase 1 Additive Migration (`20261225_sarvam_skill_coach.sql`):** Non-destructive SQL schema for `sarvam_usage_ledger`, `sarvam_budget_state`, `ai_action_executions`, and atomic PL/pgSQL `reserve_sarvam_credits` / `finalize_sarvam_credits` RPCs (pending manual review before applying to production Supabase).
+
+---
+
+## 3. Approved Character Reference (`KAI-01`) — Phase 6 Plan
+
+- **Preserved Asset:** `docs/hackathon/references/kai-01-reference.png`
+- **Design Invariants (Do Not Redesign):**
+  - Rounded metallic cream shell (`#E8D8C9` highlights to shaded rim) with dark outer bezel
+  - Deep curved CRT face with subtle horizontal scanlines and specular glass arc
+  - Glowing mint-green eyes and pill mouth expression layer
+  - Dual orange accent rivets, centered `KAI` wordmark above vent slit, slate-blue antenna + glowing sensor node, slate-blue side fins and curved lower hover thruster + green ground shadow ring
+- **Phase 6 React/SVG Strategy (Not Implemented Yet in Phase 0–1):**
+  - Convert geometry into `<KaiCompanionSvg expression={...} eyeOffset={...} />` using pure SVG layers driven by local `requestAnimationFrame` / pointer coordinates and `prefers-reduced-motion` media queries.
+  - Connect expressions (`idle`, `listening`, `thinking`, `speaking`, `celebrate`, `error`, `rest`) directly to `useSharedKairoChat` store state with zero Sarvam API calls for animation.
+
+---
+
+## 4. Sarvam Official API Verification & Credit Math (From `docs.sarvam.ai`)
+
+| Capability | Verified Endpoint / Model | Auth & Pricing Reference |
+| :--- | :--- | :--- |
+| Chat Completions (Phase 1) | `POST https://api.sarvam.ai/v2/chat/completions` · Model: `sarvam-105b` (128K ctx) | `api-subscription-key` · ₹10 / 1M input tokens, ₹25 / 1M output tokens |
+| Speech-to-Text (Phase 3 Planned) | Model: `saaras:v4` (23 langs, EN/ML/mixed + keyterms) | ~₹0.49 / min |
+| Document AI (Phase 2 Planned) | Parse / Extract | ₹0.50 / page (Parse), ₹1.00–₹2.50 / page (Extract) |
+
+---
+
+## 5. Verification Log
+
+| Check | Status | Notes |
+| :--- | :--- | :--- |
+| Phase 0 Baseline & Repo Sync | Passed | Synced `origin/main` (`e8d37d4`) -> `2ec2d2d`, branched `feature/sarvam-skill-coach`, preserved `docs/hackathon/references/kai-01-reference.png` |
+| Phase 1 Sarvam Unit & Security Tests (`tests/sarvamPhase1.test.mjs`) | Passed (6/6) | Verified V2 endpoint/headers, history caps, mock 0-credit path, simulated timeouts/429/402/401, concurrent reserve lock, failed refund, zero Gemini/Groq substitution |
+| Existing Study/Calendar Regression Tests (`tests/*.test.mjs`) | Passed (18/18) | `[C]`/`[S]` calendar badges, classroom/syllabus scheduling & study task completion sync |
+| Lint & Production Build | Passed | `oxlint` 0 errors; `vite build` succeeded |
+| Phase 1 Local Browser Smoke & Responsive | Passed | Verified English & Malayalam tutoring (`SARVAM_MOCK_MODE=true`), Cancel writes 0 tasks, Confirm creates 1 task synced to Task Desk & Calendar, mobile `390px` zero overflow |
+| Phase 1 Live Sarvam API Test | Pending User Approval | Do not run paid requests automatically (`0` live Sarvam credits consumed) |

@@ -16,6 +16,18 @@ export default defineConfig(({ mode }) => {
     'ECHO_MAX_BYTES',
     'ECHO_MAX_DURATION_SEC',
     'ECHO_MAX_REQUESTS_PER_MIN',
+    'ECHO_ENABLED',
+    'SARVAM_API_KEY',
+    'SARVAM_CHAT_MODEL',
+    'SARVAM_STT_MODEL',
+    'SARVAM_ENABLED',
+    'SARVAM_MOCK_MODE',
+    'SARVAM_PHASE_BUDGET_CREDITS',
+    'SARVAM_TOTAL_BUDGET_CREDITS',
+    'SARVAM_PROTECTED_RESERVE_CREDITS',
+    'SARVAM_USER_RPM_LIMIT',
+    'SARVAM_USER_DAILY_CREDITS',
+    'SARVAM_ENABLE_GUEST_MOCK',
   ]) {
     if (env[key] && !process.env[key]) {
       process.env[key] = env[key]
@@ -24,6 +36,7 @@ export default defineConfig(({ mode }) => {
 
   const API_ROUTES = {
     '/api/chat': '/api/chat.js',
+    '/api/skill-coach': '/api/skill-coach.js',
     '/api/youtube': '/api/youtube.js',
     '/api/notes/analyze': '/api/notes/analyze.js',
     '/api/echo/devices': '/api/echo/devices.js',

@@ -1,0 +1,335 @@
+/**
+ * Server-side Sarvam AI budget & usage ledger.
+ *
+ * Production strategy: uses PostgreSQL row-level locking via `reserve_sarvam_credits`
+ * and `finalize_sarvam_credits` RPCs when `SUPABASE_SERVICE_ROLE_KEY` is configured.
+ * Local/test fallback: serializes reservations through an async mutex queue backed by
+ * state in memory/optional store so concurrent requests cannot overshoot limits.
+ */
+
+export const SARVAM_BUDGET_DEFAULTS = {
+  TOTAL_ALLOCATION: Number(process.env.SARVAM_TOTAL_BUDGET_CREDITS) || 1000,
+  PROTECTED_RESERVE: Number(process.env.SARVAM_PROTECTED_RESERVE_CREDITS) || 400,
+  PHASE_1_LIMIT: Number(process.env.SARVAM_PHASE_BUDGET_CREDITS) || 100,
+  DAILY_USER_LIMIT: Number(process.env.SARVAM_USER_DAILY_CREDITS) || 40,
+  USER_RPM_LIMIT: Number(process.env.SARVAM_USER_RPM_LIMIT) || 10,
+};
+
+// Sarvam 105B pricing (INR per 1M tokens, verified on docs.sarvam.ai):
+// Input = ₹10 / 1M, Output = ₹25 / 1M.
+export function estimateInrCost({ inputTokens = 0, outputTokens = 0 }) {
+  const inCost = (Math.max(0, inputTokens) / 1_000_000) * 10;
+  const outCost = (Math.max(0, outputTokens) / 1_000_000) * 25;
+  return Number((inCost + outCost).toFixed(6));
+}
+
+// Conservative hackathon planning-credit estimator (minimum 1 unit per live chat call)
+export function estimatePlanningCredits({ inputTokens = 0, outputTokens = 0 }) {
+  const weighted = (Math.max(0, inputTokens) + Math.max(0, outputTokens) * 2) / 1500;
+  return Number(Math.max(1, Math.min(5, Math.ceil(weighted * 2) / 2)).toFixed(4));
+}
+
+export function createBudgetManager({ adminClient = null, env = process.env } = {}) {
+  const ledgerRows = [];
+  const seenRequests = new Set();
+  const userRpmHits = new Map();
+  let developmentSpent = 0;
+  let mutex = Promise.resolve();
+
+  const runExclusive = (fn) => {
+    const next = mutex.then(fn, fn);
+    mutex = next.then(
+      () => {},
+      () => {}
+    );
+    return next;
+  };
+
+  const getLimits = () => {
+    const total = Number(env.SARVAM_TOTAL_BUDGET_CREDITS) || SARVAM_BUDGET_DEFAULTS.TOTAL_ALLOCATION;
+    const reserve =
+      Number(env.SARVAM_PROTECTED_RESERVE_CREDITS) || SARVAM_BUDGET_DEFAULTS.PROTECTED_RESERVE;
+    const phaseLimit = Number(env.SARVAM_PHASE_BUDGET_CREDITS) || SARVAM_BUDGET_DEFAULTS.PHASE_1_LIMIT;
+    const dailyUserLimit =
+      Number(env.SARVAM_USER_DAILY_CREDITS) || SARVAM_BUDGET_DEFAULTS.DAILY_USER_LIMIT;
+    const rpmLimit = Number(env.SARVAM_USER_RPM_LIMIT) || SARVAM_USER_RPM_LIMIT_FALLBACK;
+    const killSwitch = String(env.SARVAM_ENABLED ?? 'true').trim().toLowerCase() === 'false';
+    const maxSpendable = Math.min(Math.max(0, total - reserve), phaseLimit);
+    return { total, reserve, phaseLimit, dailyUserLimit, rpmLimit, killSwitch, maxSpendable };
+  };
+
+  const SARVAM_USER_RPM_LIMIT_FALLBACK = SARVAM_BUDGET_DEFAULTS.USER_RPM_LIMIT;
+
+  const checkRpm = (userId, rpmLimit) => {
+    const now = Date.now();
+    const hits = (userRpmHits.get(userId) || []).filter((ts) => now - ts < 60_000);
+    if (hits.length >= rpmLimit) {
+      userRpmHits.set(userId, hits);
+      return false;
+    }
+    hits.push(now);
+    userRpmHits.set(userId, hits);
+    return true;
+  };
+
+  const getSnapshot = () => {
+    const { total, reserve, maxSpendable, killSwitch } = getLimits();
+    return {
+      totalAllocation: total,
+      protectedReserve: reserve,
+      maxSpendableBudget: maxSpendable,
+      developmentSpent: Number(developmentSpent.toFixed(4)),
+      remainingSpendable: Number(Math.max(0, maxSpendable - developmentSpent).toFixed(4)),
+      killSwitchActive: killSwitch,
+      totalRequestsLogged: ledgerRows.length,
+    };
+  };
+
+  const reserve = async ({
+    requestId,
+    userId,
+    product = 'chat',
+    model = 'sarvam-105b',
+    mode = 'mock',
+    estimatedInputTokens = 600,
+    estimatedOutputTokens = 700,
+  }) => {
+    const limits = getLimits();
+    if (limits.killSwitch) {
+      return {
+        allowed: false,
+        status: 503,
+        reason: 'kill_switch_active',
+        message: 'Sarvam live AI is currently paused via global kill switch (SARVAM_ENABLED=false).',
+        snapshot: getSnapshot(),
+      };
+    }
+
+    if (!requestId || !userId) {
+      return {
+        allowed: false,
+        status: 400,
+        reason: 'invalid_request',
+        message: 'Request ID and authenticated user are required.',
+        snapshot: getSnapshot(),
+      };
+    }
+
+    if (!checkRpm(userId, limits.rpmLimit)) {
+      return {
+        allowed: false,
+        status: 429,
+        reason: 'user_rpm_exceeded',
+        message: 'Rate limit exceeded. Wait a few seconds before sending another request.',
+        snapshot: getSnapshot(),
+      };
+    }
+
+    const estCredits =
+      mode === 'mock'
+        ? 0
+        : estimatePlanningCredits({
+            inputTokens: estimatedInputTokens,
+            outputTokens: estimatedOutputTokens,
+          });
+    const estInr =
+      mode === 'mock'
+        ? 0
+        : estimateInrCost({
+            inputTokens: estimatedInputTokens,
+            outputTokens: estimatedOutputTokens,
+          });
+
+    // Try production persistent Supabase atomic RPC first if available & user is UUID
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+      String(userId)
+    );
+    if (adminClient && isUuid) {
+      try {
+        const { data, error } = await adminClient.rpc('reserve_sarvam_credits', {
+          p_request_id: requestId,
+          p_user_id: userId,
+          p_product: product,
+          p_model: model,
+          p_mode: mode,
+          p_estimated_credits: estCredits,
+          p_estimated_inr: estInr,
+          p_daily_user_limit: limits.dailyUserLimit,
+        });
+        if (!error && data && typeof data.allowed === 'boolean') {
+          if (!data.allowed) {
+            return {
+              allowed: false,
+              status:
+                data.reason === 'duplicate_request'
+                  ? 409
+                  : data.reason === 'protected_reserve_reached' || data.reason === 'user_daily_limit_exceeded'
+                    ? 402
+                    : 503,
+              reason: data.reason,
+              message:
+                data.reason === 'protected_reserve_reached'
+                  ? 'Phase budget / protected final reserve limit reached. Request blocked to protect judging credits.'
+                  : data.reason === 'user_daily_limit_exceeded'
+                    ? 'Daily per-user credit allowance reached.'
+                    : data.reason === 'duplicate_request'
+                      ? 'Duplicate request blocked.'
+                      : 'Sarvam budget check rejected request.',
+              snapshot: {
+                ...getSnapshot(),
+                developmentSpent: Number(data.development_spent ?? developmentSpent),
+                remainingSpendable: Number(data.remaining_spendable ?? 0),
+              },
+            };
+          }
+          return {
+            allowed: true,
+            estimatedCredits: estCredits,
+            estimatedInr: estInr,
+            usedPersistentDb: true,
+            snapshot: {
+              ...getSnapshot(),
+              developmentSpent: Number(data.development_spent ?? 0),
+              remainingSpendable: Number(data.remaining_spendable ?? limits.maxSpendable),
+            },
+          };
+        }
+      } catch {
+        // Fall through to mutex-protected local ledger if RPC isn't migrated yet
+      }
+    }
+
+    return await runExclusive(() => {
+      if (seenRequests.has(requestId)) {
+        return {
+          allowed: false,
+          status: 409,
+          reason: 'duplicate_request',
+          message: 'Duplicate request ID rejected to prevent double billing.',
+          snapshot: getSnapshot(),
+        };
+      }
+
+      if (mode !== 'mock') {
+        if (developmentSpent + estCredits > limits.maxSpendable) {
+          return {
+            allowed: false,
+            status: 402,
+            reason: 'protected_reserve_reached',
+            message: `Request blocked to protect the ${limits.protectedReserve}-credit final reserve (phase limit ${limits.phaseLimit}).`,
+            snapshot: getSnapshot(),
+          };
+        }
+
+        const dayAgo = Date.now() - 24 * 60 * 60 * 1000;
+        const userDaily = ledgerRows
+          .filter(
+            (r) =>
+              r.userId === userId &&
+              r.mode === 'live' &&
+              (r.status === 'reserved' || r.status === 'completed') &&
+              r.createdAtMs >= dayAgo
+          )
+          .reduce((acc, r) => acc + (r.confirmedCredits ?? r.estimatedCredits), 0);
+
+        if (userDaily + estCredits > limits.dailyUserLimit) {
+          return {
+            allowed: false,
+            status: 402,
+            reason: 'user_daily_limit_exceeded',
+            message: 'Daily per-user credit limit reached.',
+            snapshot: getSnapshot(),
+          };
+        }
+
+        developmentSpent = Number((developmentSpent + estCredits).toFixed(4));
+      }
+
+      seenRequests.add(requestId);
+      ledgerRows.push({
+        requestId,
+        userId,
+        product,
+        model,
+        mode,
+        inputTokens: 0,
+        outputTokens: 0,
+        audioSeconds: 0,
+        documentPages: 0,
+        estimatedCredits: estCredits,
+        confirmedCredits: mode === 'mock' ? 0 : null,
+        estimatedInr: estInr,
+        confirmedInr: mode === 'mock' ? 0 : null,
+        status: mode === 'mock' ? 'completed' : 'reserved',
+        errorCode: null,
+        createdAtMs: Date.now(),
+      });
+
+      return {
+        allowed: true,
+        estimatedCredits: estCredits,
+        estimatedInr: estInr,
+        usedPersistentDb: false,
+        snapshot: getSnapshot(),
+      };
+    });
+  };
+
+  const finalize = async ({
+    requestId,
+    status = 'completed',
+    inputTokens = 0,
+    outputTokens = 0,
+    errorCode = null,
+    usedPersistentDb = false,
+  }) => {
+    const confirmedCredits =
+      status === 'failed'
+        ? 0
+        : estimatePlanningCredits({ inputTokens, outputTokens });
+    const confirmedInr =
+      status === 'failed' ? 0 : estimateInrCost({ inputTokens, outputTokens });
+
+    if (adminClient && usedPersistentDb) {
+      try {
+        await adminClient.rpc('finalize_sarvam_credits', {
+          p_request_id: requestId,
+          p_status: status,
+          p_input_tokens: inputTokens,
+          p_output_tokens: outputTokens,
+          p_confirmed_credits: confirmedCredits,
+          p_confirmed_inr: confirmedInr,
+          p_error_code: errorCode,
+        });
+      } catch {}
+    }
+
+    return await runExclusive(() => {
+      const row = ledgerRows.find((r) => r.requestId === requestId);
+      if (!row || row.mode === 'mock') {
+        return { confirmedCredits: 0, confirmedInr: 0, snapshot: getSnapshot() };
+      }
+
+      if (status === 'failed' && row.status === 'reserved') {
+        developmentSpent = Number(Math.max(0, developmentSpent - row.estimatedCredits).toFixed(4));
+        row.status = 'failed';
+        row.confirmedCredits = 0;
+        row.confirmedInr = 0;
+        row.errorCode = errorCode;
+        return { confirmedCredits: 0, confirmedInr: 0, snapshot: getSnapshot() };
+      }
+
+      const delta = confirmedCredits - row.estimatedCredits;
+      developmentSpent = Number(Math.max(0, developmentSpent + delta).toFixed(4));
+      row.status = status;
+      row.inputTokens = inputTokens;
+      row.outputTokens = outputTokens;
+      row.confirmedCredits = confirmedCredits;
+      row.confirmedInr = confirmedInr;
+      row.errorCode = errorCode;
+      return { confirmedCredits, confirmedInr, snapshot: getSnapshot() };
+    });
+  };
+
+  return { reserve, finalize, getSnapshot, ledgerRows };
+}
