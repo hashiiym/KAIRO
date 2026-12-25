@@ -10,6 +10,8 @@
   <img alt="React" src="https://img.shields.io/badge/React-Frontend-4B607F?style=for-the-badge&logo=react&logoColor=E8D8C9&labelColor=1B1B1B" />
   <img alt="Supabase" src="https://img.shields.io/badge/Supabase-Database-4B607F?style=for-the-badge&logo=supabase&logoColor=E8D8C9&labelColor=1B1B1B" />
 
+  <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/badge/License-MIT-F3701E?style=for-the-badge&labelColor=1B1B1B" /></a>
+
   <p><strong>Sarvam AI Year-End Hackathon 2026 · Track 04 — Learn a New Skill</strong></p>
   <a href="https://openkairo.vercel.app">Open KAIRO</a> · <a href="#the-learning-journey">Learning journey</a> · <a href="#architecture">Architecture</a> · <a href="#quick-start">Quick start</a> · <a href="#verification-status">Verification</a>
 </div>
@@ -341,7 +343,7 @@ Created by **[Muhammed Hashim CH (@hashiiym)](https://github.com/hashiiym)**.
 
 Contributions and feedback are welcome via [GitHub issues](https://github.com/hashiiym/KAIRO/issues). Keep changes focused, preserve the retro identity and run the relevant tests before opening a pull request.
 
-**License:** No explicit LICENSE file was found in the current main checkout when this README was prepared. Public visibility does not grant open-source reuse rights. The maintainer should choose and add a suitable license before claiming the project is formally open source.
+**License:** KAIRO is released under the [MIT License](LICENSE). Copyright © 2026 Muhammed Hashim CH. You may use, modify and distribute the project's licensed code, including commercially, provided the copyright and license notices are retained. Third-party dependencies, external services and separately licensed materials remain subject to their own terms.
 
 KAIRO is an independent project. Sarvam AI, Supabase, Vercel, Google and the other services are acknowledged as integration providers, not endorsements.
 
