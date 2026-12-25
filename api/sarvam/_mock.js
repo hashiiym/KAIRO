@@ -7,6 +7,7 @@
 export function generateMockSarvamCompletion({
   turns = [],
   profile = {},
+  contextData = '',
   simulateState = '',
   timezone = 'Asia/Kolkata',
 }) {
@@ -153,6 +154,23 @@ export function generateMockSarvamCompletion({
               lang === 'ml'
                 ? `[MOCK MODE · 0 CREDITS]\n\nനമസ്കാരം! ഞാൻ **KAI (KAI-01)** ആണ്.\n\n**${subject}** ലളിതമായി മനസ്സിലാക്കാം:\n- ഒരു വലിയ ആശയം ചെറിയ ഘട്ടങ്ങളായി തിരിക്കുക.\n- ആദ്യം അടിസ്ഥാന ആശയം ("Why") മനസ്സിലാക്കിയ ശേഷം ചെറിയ ഉദാഹരണം ചെയ്തു നോക്കുക.\n\nനിങ്ങൾക്ക് **ലളിതമായ ഉദാഹരണം** വേണോ, അതോ ഒരു **ചെറിയ ചോദ്യം** ചോദിക്കട്ടെ?`
                 : `[MOCK MODE · 0 CREDITS]\n\nHi! Njan **KAI (KAI-01)** aanu — ningalude Skill Coach.\n\n**${subject}** study cheyyumpol step-by-step aayi povaam:\n- First core intuition manasilakkuka (real-world analogy).\n- Pinne oru small example solve cheyth check cheyyaam.\n\nExplain simpler venno, allengil oru practice question tharatte?`,
+          },
+        },
+      ],
+    };
+  }
+
+  // 4b. Document-aware grounded Q&A when an uploaded document excerpt is present
+  const docMatch = String(contextData || '').match(/\[DOC · ([^·\]]+) · Page (\d+)[^\]]*\]:\n([\s\S]{1,220})/);
+  if (docMatch && !/\b(task|schedule|remind|quiz|practice)\b/i.test(lower)) {
+    const [, docName, pageNum, snippet] = docMatch;
+    return {
+      id: `mock-${Date.now()}`,
+      usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
+      choices: [
+        {
+          message: {
+            content: `[MOCK MODE · 0 CREDITS]\n\nBased on **${docName} (Page ${pageNum})**:\n> ${snippet.split('\n').slice(0, 2).join(' ')}\n\nKAI can break any of these syllabus topics into intuitive analogies, examples, or a short practice check—just ask!`,
           },
         },
       ],

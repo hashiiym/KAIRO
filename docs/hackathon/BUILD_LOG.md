@@ -25,20 +25,27 @@ KAIRO is an existing learning and productivity workstation expanded here for the
 
 ### Hackathon-Specific Functionality (Built on `feature/sarvam-skill-coach`)
 - **Phase 0:** Branch synchronization audit, approved `KAI-01` reference archival (`docs/hackathon/references/kai-01-reference.png`), Phase 6 React/SVG integration spec, and persistent build documentation.
-- **Phase 1 — Sarvam AI Core (In Progress):**
+- **Phase 1 — Sarvam AI Core (Verified in Mock Mode):**
   - Modular Sarvam AI V2 Chat Completions backend (`/api/skill-coach`, verified endpoint `https://api.sarvam.ai/v2/chat/completions`, `sarvam-105b`, `api-subscription-key` header)
   - Strict Supabase auth + concurrency-safe server credit ledger & protected reserve (`400` / `1,000` credits reserved for final testing/judging; `100` credit cap for Phase 1)
   - Deterministic zero-credit Mock Development Mode (`SARVAM_MOCK_MODE=true`) exercising identical normalization and error pipelines
   - Shared application-level chat store (`src/utils/chatStore.js`) decoupled for future Phase 6 floating `KAI-01` companion reuse
   - `SKILL COACH (SARVAM)` mode inside `ChatDesk.jsx` with English / Malayalam / mixed Manglish tutoring preferences and compact context builder
   - Editable Action Confirmation Cards replacing immediate AI task/topic writes (`Create Task` + `Schedule Topic` with idempotency protection and ambiguous date detection)
+- **Phase 2 — Document Intelligence & Classroom Integration (Verified in Mock Mode):**
+  - Official Sarvam Document AI v1 asynchronous parse flow (`POST https://api.sarvam.ai/doc-ai/v1/job/parse` + `GET .../status` + `GET .../results`, `output_format=json`, ₹0.50/page) + Sarvam 105B structured curriculum organizer (`/api/doc-ai/jobs`, `/api/doc-ai/organize`, `/api/doc-ai/import`)
+  - Client & server `pdf-lib` PDF validation (`%PDF-`, max 3.5 MB, max 5 pages per request) with physical page-range slicing (`extractPdfPageRange`) so only selected pages upload
+  - Per-user SHA-256 fingerprint cache (zero duplicate credits), 1 active job per user guard, raw PDF disposal after upload, additive migration (`20261225_sarvam_phase2_doc_ai.sql`) with private per-user extraction storage & idempotent import batches (`doc_import_batches`)
+  - Native KAIRO `DocExtractionPreviewModal` (subject/module/topic editing, reorder/add/delete, duplicate classification skipping existing Classroom progress, UTF-8 CSV download, confirmed Classroom sync + direct `Open in Classroom` jump)
+  - Document-aware bounded tutoring citations (`[Page N]`) inside `chatStore.js`
 
 ---
 
 ## 2. Database Status & Migrations
 
 - **Baseline Migration Verified (`20261223_smart_plans_notes_echo.sql`):** Verified live on Supabase (`tasks` extended columns, `task_series`, `notes`, `echo_devices`, `echo_device_credentials`, `echo_ingestions`, `syllabus`, `classroom`, `habits` reachable).
-- **Phase 1 Additive Migration (`20261225_sarvam_skill_coach.sql`):** Non-destructive SQL schema for `sarvam_usage_ledger`, `sarvam_budget_state`, `ai_action_executions`, and atomic PL/pgSQL `reserve_sarvam_credits` / `finalize_sarvam_credits` RPCs (pending manual review before applying to production Supabase).
+- **Phase 1 & 2 Additive Migrations (`20261225_sarvam_skill_coach.sql` + `20261225_sarvam_phase2_doc_ai.sql`):** Non-destructive schemas for `sarvam_usage_ledger`, `sarvam_budget_state`, `ai_action_executions`, `sarvam_document_jobs`, `doc_import_batches`, and atomic PL/pgSQL `reserve_sarvam_credits` / `finalize_sarvam_credits` RPCs (pending manual review before applying to production Supabase).
+- **Retention & Privacy Disclosure:** Sarvam Document AI retains job request/response payloads for a standard 8-day compliance window (configurable in Sarvam Dashboard); KAIRO stores only extracted text, organized curriculum JSON, fingerprint hashes, and job metadata per authenticated user (`DELETE /api/doc-ai/jobs?jobId=...` removes stored text immediately), never retaining permanent raw PDFs.
 
 ---
 
@@ -76,3 +83,6 @@ KAIRO is an existing learning and productivity workstation expanded here for the
 | Lint & Production Build | Passed | `oxlint` 0 errors; `vite build` succeeded |
 | Phase 1 Local Browser Smoke & Responsive | Passed | Verified English & Malayalam tutoring (`SARVAM_MOCK_MODE=true`), Cancel writes 0 tasks, Confirm creates 1 task synced to Task Desk & Calendar, mobile `390px` zero overflow |
 | Phase 1 Live Sarvam API Test | Pending User Approval | Do not run paid requests automatically (`0` live Sarvam credits consumed) |
+| Phase 2 Doc AI Unit & Security Tests (`tests/sarvamPhase2.test.mjs`) | Passed (4/4) | Verified PDF magic bytes/size/5-page cap, `pdf-lib` page-range slicing, ownership 403/401, 1-active-job 409, polling, fingerprint cache, duplicate detection, UTF-8 CSV compatibility, idempotent import & protected reserve |
+| Phase 2 Local Browser Verification (`cdp_verify_sarvam_phase2.mjs`) | Passed | 7-page PDF -> page-range narrow (1-2p) -> extraction preview -> Classroom import -> `Open in Classroom` -> Page 1 doc-aware Q&A -> mobile `390px` zero overflow (`0` runtime errors, `0` failed requests) |
+| Phase 2 Live Document AI + Organize Test | Pending User Approval | Awaits user approval + `SUPABASE_URL`/`SUPABASE_SERVICE_ROLE_KEY` for DB-backed live session (`0` live Sarvam credits consumed) |

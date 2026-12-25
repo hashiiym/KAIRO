@@ -1,11 +1,17 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { supabase, storage, normalizeTag } from './storage.js';
 import { sound } from './audio.js';
+import {
+  CLIENT_MAX_PDF_PAGES,
+  extractPdfPageRange,
+  inspectPdfFile,
+} from './pdfClient.js';
 
 const CLASSROOM_STORAGE_KEY = 'retrocal_classroom_v1';
 const CHAT_CACHE_PREFIX = 'kairo_shared_chat_v1_';
 const MAX_LOCAL_MESSAGES = 30;
-const MAX_CONTEXT_CHARS = 1800;
+const MAX_CONTEXT_CHARS = 2600;
+const MAX_DOC_EXCERPT_CHARS = 850;
 
 export function getInitialTimezone() {
   try {
@@ -75,6 +81,41 @@ export function findMatchingClassroomItem(rows = [], subjectInput = '', topicInp
   );
 }
 
+export function buildRelevantDocumentExcerpts(activeDocument, queryText = '') {
+  if (!activeDocument || !Array.isArray(activeDocument.pageTexts) || activeDocument.pageTexts.length === 0) {
+    return '';
+  }
+
+  const terms = String(queryText || '')
+    .toLowerCase()
+    .split(/[^a-z0-9\u0D00-\u0D7F]+/)
+    .filter((w) => w.length >= 3);
+
+  const scored = activeDocument.pageTexts.map((pg, idx) => {
+    const txt = String(pg?.text || '');
+    const lower = txt.toLowerCase();
+    let score = idx === 0 ? 1 : 0;
+    for (const t of terms) {
+      if (lower.includes(t)) score += 3;
+    }
+    return { pg, score };
+  });
+
+  scored.sort((a, b) => b.score - a.score);
+  const picked = scored.slice(0, 2);
+
+  const chunk = picked
+    .map(
+      ({ pg }) =>
+        `[DOC · ${activeDocument.filename} · Page ${pg.pageNum}${pg.partial ? ' (Partial)' : ''}]:\n${String(
+          pg.text || ''
+        ).slice(0, 380)}`
+    )
+    .join('\n');
+
+  return chunk.slice(0, MAX_DOC_EXCERPT_CHARS);
+}
+
 /**
  * Compact, deterministic workspace context builder (keeps prompt size bounded & leak-free).
  * Never sends full syllabus databases, credentials, or private notes.
@@ -85,6 +126,8 @@ export function buildCompactLearningContext({
   tasks = [],
   classroomItems = [],
   learningProfile = {},
+  activeDocument = null,
+  queryText = '',
 } = {}) {
   const today = new Date().toISOString().split('T')[0];
   const targetDate = selectedDate || today;
@@ -130,12 +173,15 @@ export function buildCompactLearningContext({
           .join('\n')
       : 'No matching unlearned topics.';
 
+  const docExcerpts = buildRelevantDocumentExcerpts(activeDocument, queryText);
+
   const raw = [
     `Active Desk: ${activeDeskTab} | Selected Date: ${targetDate}`,
     '[UPCOMING PENDING TASKS (MAX 8)]:',
     taskLines,
     '[RELEVANT UNLEARNED TOPICS (MAX 6)]:',
     topicLines,
+    ...(docExcerpts ? ['[BOUNDED UPLOADED SYLLABUS EXCERPTS]:', docExcerpts] : []),
   ].join('\n');
 
   const trimmed = raw.length > MAX_CONTEXT_CHARS ? raw.slice(0, MAX_CONTEXT_CHARS) : raw;
@@ -145,6 +191,7 @@ export function buildCompactLearningContext({
       tasks: pendingTasks.length,
       subjects: new Set((classroomItems || []).map((c) => c.subject).filter(Boolean)).size,
       relevantTopics: relevantTopics.slice(0, 6).length,
+      hasDoc: Boolean(activeDocument),
     },
   };
 }
@@ -238,6 +285,7 @@ export function useSharedKairoChat({
   selectedDate = '',
   classroomItems = [],
   tasks = [],
+  onClassroomImported = null,
 } = {}) {
   const ownerKey = authUserId || 'anon';
   const [mode, setMode] = useState('coach'); // 'coach' (Sarvam 105B) | 'general' (Gemini/Groq)
@@ -245,7 +293,16 @@ export function useSharedKairoChat({
   const [learningProfile, setLearningProfile] = useState(() => getDefaultLearningProfile());
   const [messages, setMessages] = useState(() => createInitialMessages('coach'));
   const [confirmedActions, setConfirmedActions] = useState([]);
-  const [attachments] = useState([]); // Reserved for Phases 2 & 3 (Document AI & Saaras STT)
+  const [attachedPdf, setAttachedPdf] = useState(null); // { filename, fileSize, pageCount, startPage, endPage, needsPageSelection, file }
+  const [activeDocument, setActiveDocument] = useState(null); // { jobId, filename, pageCount, pageTexts, importedSubject }
+  const [docJobState, setDocJobState] = useState({
+    job: null,
+    stage: 'idle', // 'idle' | 'uploading' | 'polling' | 'organizing' | 'ready' | 'error'
+    progressPct: 0,
+    error: '',
+    curriculum: null,
+    previewOpen: false,
+  });
   const [isLoading, setIsLoading] = useState(false);
   const [pendingRequestId, setPendingRequestId] = useState(null);
   const [error, setError] = useState('');
@@ -259,6 +316,8 @@ export function useSharedKairoChat({
   });
 
   const inFlightRef = useRef(false);
+  const docCancelRef = useRef(false);
+  const docAbortRef = useRef(null);
   const executedActionIdsRef = useRef(new Set());
   const prevOwnerRef = useRef(ownerKey);
 
@@ -277,6 +336,16 @@ export function useSharedKairoChat({
       setLearningProfile(getDefaultLearningProfile());
       setMessages(createInitialMessages('coach'));
       setConfirmedActions([]);
+      setAttachedPdf(null);
+      setActiveDocument(null);
+      setDocJobState({
+        job: null,
+        stage: 'idle',
+        progressPct: 0,
+        error: '',
+        curriculum: null,
+        previewOpen: false,
+      });
       executedActionIdsRef.current = new Set();
     }
     setError('');
@@ -355,6 +424,8 @@ export function useSharedKairoChat({
           tasks,
           classroomItems,
           learningProfile,
+          activeDocument,
+          queryText: prompt,
         });
 
         let accessToken = null;
@@ -477,10 +548,381 @@ export function useSharedKairoChat({
       classroomItems,
       learningProfile,
       confirmedActions,
+      activeDocument,
       mode,
       preferredProvider,
     ]
   );
+
+  // ── Phase 2 Document Intelligence Actions ──────────────────────────────────
+  const getAuthToken = async () => {
+    if (!supabase) return null;
+    try {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      return session?.access_token || null;
+    } catch {
+      return null;
+    }
+  };
+
+  const selectPdfAttachment = useCallback(async (file) => {
+    if (!file) return;
+    setDocJobState((prev) => ({ ...prev, error: '', stage: 'idle', progressPct: 0 }));
+    const info = await inspectPdfFile(file);
+    if (!info.valid) {
+      setAttachedPdf(null);
+      setDocJobState((prev) => ({ ...prev, stage: 'error', error: info.error }));
+      return;
+    }
+    setAttachedPdf({
+      file,
+      filename: info.filename,
+      fileSize: info.sizeBytes,
+      pageCount: info.pageCount,
+      startPage: info.defaultStartPage,
+      endPage: info.defaultEndPage,
+      needsPageSelection: info.needsPageSelection,
+    });
+    sound.playClick?.();
+  }, []);
+
+  const updatePdfPageRange = useCallback((startPage, endPage) => {
+    setAttachedPdf((prev) => {
+      if (!prev) return null;
+      const total = prev.pageCount || 1;
+      const s = Math.max(1, Math.min(total, Math.trunc(Number(startPage) || 1)));
+      const rawE = Math.max(s, Math.min(total, Math.trunc(Number(endPage) || s)));
+      const clampedE = Math.min(rawE, s + CLIENT_MAX_PDF_PAGES - 1);
+      return { ...prev, startPage: s, endPage: clampedE };
+    });
+  }, []);
+
+  const removePdfAttachment = useCallback(() => {
+    docCancelRef.current = true;
+    docAbortRef.current?.abort();
+    setAttachedPdf(null);
+    setDocJobState({
+      job: null,
+      stage: 'idle',
+      progressPct: 0,
+      error: '',
+      curriculum: null,
+      previewOpen: false,
+    });
+  }, []);
+
+  const cancelPdfExtraction = useCallback(() => {
+    docCancelRef.current = true;
+    docAbortRef.current?.abort();
+    setDocJobState((prev) => ({
+      ...prev,
+      stage: 'idle',
+      progressPct: 0,
+      error: 'Extraction cancelled by user.',
+    }));
+  }, []);
+
+  const startPdfExtractionAndOrganize = useCallback(
+    async ({ simulateScenario = '' } = {}) => {
+      if (!attachedPdf?.file) return { ok: false, error: 'Attach a PDF document first.' };
+      if (['uploading', 'polling', 'organizing'].includes(docJobState.stage)) {
+        return { ok: false, error: 'An extraction job is already running.' };
+      }
+
+      docCancelRef.current = false;
+      const controller = new AbortController();
+      docAbortRef.current = controller;
+
+      setDocJobState({
+        job: null,
+        stage: 'uploading',
+        progressPct: 15,
+        error: '',
+        curriculum: null,
+        previewOpen: false,
+      });
+
+      try {
+        const sliced = await extractPdfPageRange(
+          attachedPdf.file,
+          attachedPdf.startPage,
+          attachedPdf.endPage
+        );
+        if (docCancelRef.current) return { ok: false, cancelled: true };
+
+        setDocJobState((prev) => ({ ...prev, stage: 'uploading', progressPct: 30 }));
+
+        const token = await getAuthToken();
+        const form = new FormData();
+        form.append('file', sliced.blob, attachedPdf.filename);
+        form.append('filename', attachedPdf.filename);
+        form.append('language', learningProfile.language === 'ml' ? 'ml-IN' : 'en-IN');
+        form.append('selected_pages', sliced.selectedPagesLabel);
+        form.append('original_page_count', String(sliced.originalPageCount));
+        if (simulateScenario) form.append('simulate_scenario', simulateScenario);
+
+        const headers = {};
+        if (token) headers.Authorization = `Bearer ${token}`;
+
+        const submitRes = await fetch('/api/doc-ai/jobs', {
+          method: 'POST',
+          headers,
+          body: form,
+          signal: controller.signal,
+        });
+        const submitJson = await submitRes.json().catch(() => ({}));
+        if (!submitRes.ok) {
+          if (submitJson.budgetSnapshot) {
+            setSarvamStatus((prev) => ({ ...prev, budget: submitJson.budgetSnapshot }));
+          }
+          throw new Error(submitJson.error || `Document upload failed (${submitRes.status})`);
+        }
+
+        let currentJob = submitJson.job;
+        let cacheHit = Boolean(submitJson.cacheHit);
+
+        setDocJobState((prev) => ({
+          ...prev,
+          job: currentJob,
+          stage: 'polling',
+          progressPct: cacheHit ? 75 : 48,
+        }));
+
+        // Bounded polling until job reaches terminal status (0 new extraction charges)
+        let polls = 0;
+        while (
+          currentJob &&
+          !['completed', 'partially_completed', 'failed', 'rejected'].includes(currentJob.status) &&
+          polls < 20
+        ) {
+          if (docCancelRef.current) return { ok: false, cancelled: true };
+          await new Promise((r) => setTimeout(r, currentJob.mode === 'mock' ? 250 : 1600));
+          if (docCancelRef.current) return { ok: false, cancelled: true };
+          polls += 1;
+
+          const pollRes = await fetch(`/api/doc-ai/jobs?jobId=${encodeURIComponent(currentJob.id)}`, {
+            method: 'GET',
+            headers: token ? { Authorization: `Bearer ${token}` } : {},
+            signal: controller.signal,
+          });
+          const pollJson = await pollRes.json().catch(() => ({}));
+          if (!pollRes.ok) {
+            throw new Error(pollJson.error || `Extraction failed (${pollRes.status})`);
+          }
+          currentJob = pollJson.job;
+          cacheHit = cacheHit || Boolean(pollJson.cacheHit);
+          setDocJobState((prev) => ({
+            ...prev,
+            job: currentJob,
+            progressPct: Math.min(78, 48 + polls * 6),
+          }));
+        }
+
+        if (!currentJob || !['completed', 'partially_completed'].includes(currentJob.status)) {
+          throw new Error(currentJob?.errorMessage || 'Document extraction did not finish.');
+        }
+
+        if (docCancelRef.current) return { ok: false, cancelled: true };
+        setDocJobState((prev) => ({ ...prev, stage: 'organizing', progressPct: 84 }));
+
+        const orgRes = await fetch('/api/doc-ai/organize', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify({
+            jobId: currentJob.id,
+            subjectHint: learningProfile.subject || '',
+            simulateScenario,
+            existingClassroomRows: (classroomItems || []).map((c) => ({
+              id: c.id,
+              subject: c.subject,
+              module_name: c.module_name,
+              topic: c.topic,
+            })),
+          }),
+          signal: controller.signal,
+        });
+        const orgJson = await orgRes.json().catch(() => ({}));
+        if (!orgRes.ok) {
+          throw new Error(orgJson.error || `Curriculum organization failed (${orgRes.status})`);
+        }
+
+        if (orgJson.budgetSnapshot) {
+          setSarvamStatus((prev) => ({ ...prev, budget: orgJson.budgetSnapshot }));
+        }
+
+        const completedDoc = {
+          jobId: currentJob.id,
+          filename: currentJob.filename,
+          pageCount: currentJob.processedPageCount,
+          pageTexts: currentJob.pageTexts || [],
+          warnings: orgJson.curriculum?.warnings || currentJob.warnings || [],
+          cacheHit: cacheHit || Boolean(orgJson.cacheHit),
+        };
+        setActiveDocument(completedDoc);
+
+        const jobWithCache = { ...currentJob, cacheHit: completedDoc.cacheHit };
+        setDocJobState({
+          job: jobWithCache,
+          stage: 'ready',
+          progressPct: 100,
+          error: '',
+          curriculum: orgJson.curriculum,
+          previewOpen: true,
+        });
+
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `msg-doc-ready-${Date.now()}`,
+            role: 'system',
+            text: `Extracted ${currentJob.processedPageCount} page(s) from "${currentJob.filename}" (${
+              completedDoc.cacheHit ? 'CACHED · 0 extra credits' : String(currentJob.mode || 'mock').toUpperCase()
+            }). Review subjects/topics in the Curriculum Preview before importing.`,
+            time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          },
+        ]);
+
+        sound.playComplete?.();
+        return { ok: true, job: jobWithCache, curriculum: orgJson.curriculum };
+      } catch (err) {
+        if (docCancelRef.current || err?.name === 'AbortError') {
+          return { ok: false, cancelled: true };
+        }
+        const msg = err?.message || 'Unable to extract syllabus document.';
+        setDocJobState((prev) => ({
+          ...prev,
+          stage: 'error',
+          progressPct: 0,
+          error: msg,
+        }));
+        return { ok: false, error: msg };
+      }
+    },
+    [attachedPdf, docJobState.stage, learningProfile, classroomItems]
+  );
+
+  const setDocPreviewOpen = useCallback((isOpen) => {
+    setDocJobState((prev) => ({ ...prev, previewOpen: Boolean(isOpen) }));
+  }, []);
+
+  const confirmCurriculumImport = useCallback(
+    async (editedCurriculum, { importId, skippedDuplicates = 0, simulateScenario = '' } = {}) => {
+      const token = await getAuthToken();
+      const maxOrder = (classroomItems || []).reduce(
+        (max, item) =>
+          typeof item.sort_order === 'number' && Number.isFinite(item.sort_order)
+            ? Math.max(max, item.sort_order)
+            : max,
+        0
+      );
+      const startingOrder = Math.max(maxOrder + 1, (classroomItems || []).length + 1);
+
+      const res = await fetch('/api/doc-ai/import', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          jobId: docJobState.job?.id || null,
+          importId,
+          startingOrder,
+          skippedDuplicates,
+          curriculum: editedCurriculum,
+          simulateScenario,
+        }),
+      });
+
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        return { ok: false, error: payload.error || `Import failed (${res.status})` };
+      }
+
+      let finalNewRows = payload.rows || [];
+      let cloudWritten = Boolean(payload.cloudWritten);
+
+      // If server didn't write directly (e.g. SUPABASE_SERVICE_ROLE_KEY unset locally),
+      // use the authenticated browser Supabase client for real cloud persistence!
+      if (!cloudWritten && supabase) {
+        const {
+          data: { user },
+        } = await supabase.auth.getUser();
+        if (user?.id) {
+          const rowsWithOwner = finalNewRows.map((r) => ({ ...r, user_id: user.id }));
+          const { data: inserted, error: insErr } = await supabase
+            .from('classroom')
+            .insert(rowsWithOwner)
+            .select();
+          if (insErr) {
+            return {
+              ok: false,
+              error: `Classroom database insert failed: ${insErr.message}`,
+            };
+          }
+          finalNewRows = inserted || rowsWithOwner;
+          cloudWritten = true;
+        }
+      }
+
+      const nextClassroom = [...(classroomItems || []), ...finalNewRows];
+      try {
+        localStorage.setItem(CLASSROOM_STORAGE_KEY, JSON.stringify(nextClassroom));
+        window.dispatchEvent(
+          new CustomEvent('retrocal_classroom_updated', { detail: nextClassroom })
+        );
+      } catch {}
+
+      onClassroomImported?.(nextClassroom, finalNewRows[0]?.subject || '');
+
+      const subjectLabel = finalNewRows[0]?.subject || 'Imported Course';
+      setActiveDocument((prev) =>
+        prev ? { ...prev, importedSubject: subjectLabel } : prev
+      );
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `msg-doc-imported-${Date.now()}`,
+          role: 'system',
+          text: `Classroom import confirmed: added ${finalNewRows.length} topic(s) into "${subjectLabel}". Existing progress & scheduled dates were preserved.`,
+          time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        },
+      ]);
+
+      return {
+        ok: true,
+        insertedCount: finalNewRows.length,
+        cloudWritten,
+        subject: subjectLabel,
+      };
+    },
+    [classroomItems, docJobState.job, onClassroomImported]
+  );
+
+  const deleteActiveDocument = useCallback(async () => {
+    const jobId = activeDocument?.jobId || docJobState.job?.id;
+    if (jobId) {
+      const token = await getAuthToken();
+      await fetch(`/api/doc-ai/jobs?jobId=${encodeURIComponent(jobId)}`, {
+        method: 'DELETE',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      }).catch(() => {});
+    }
+    setActiveDocument(null);
+    setAttachedPdf(null);
+    setDocJobState({
+      job: null,
+      stage: 'idle',
+      progressPct: 0,
+      error: '',
+      curriculum: null,
+      previewOpen: false,
+    });
+  }, [activeDocument, docJobState.job]);
 
   const updateProposalStatus = useCallback((actionId, updater) => {
     setMessages((prev) =>
@@ -662,6 +1104,7 @@ export function useSharedKairoChat({
     tasks,
     classroomItems,
     learningProfile,
+    activeDocument,
   }).stats;
 
   return {
@@ -673,7 +1116,17 @@ export function useSharedKairoChat({
     updateLearningProfile,
     messages,
     confirmedActions,
-    attachments,
+    attachedPdf,
+    activeDocument,
+    docJobState,
+    selectPdfAttachment,
+    updatePdfPageRange,
+    removePdfAttachment,
+    cancelPdfExtraction,
+    startPdfExtractionAndOrganize,
+    setDocPreviewOpen,
+    confirmCurriculumImport,
+    deleteActiveDocument,
     isLoading,
     pendingRequestId,
     error,

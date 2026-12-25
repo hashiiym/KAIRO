@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { getServiceSupabase, extractBearerToken } from './echo/_shared.js';
-import { createBudgetManager } from './sarvam/_budget.js';
+import { getSharedBudgetManager } from './sarvam/_budget.js';
 import { generateMockSarvamCompletion } from './sarvam/_mock.js';
 import {
   DEFAULT_SARVAM_MODEL,
@@ -12,7 +12,7 @@ import {
   normalizeSarvamApiResult,
 } from './sarvam/_provider.js';
 
-const defaultBudgetManager = createBudgetManager({
+const defaultBudgetManager = getSharedBudgetManager({
   adminClient: getServiceSupabase(),
   env: process.env,
 });
@@ -202,6 +202,7 @@ export default async function handler(req, res, deps = {}) {
       ? generateMockSarvamCompletion({
           turns,
           profile,
+          contextData: body.contextData || '',
           simulateState: body.simulateState,
           timezone: profile.timezone,
         })

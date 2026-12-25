@@ -13,8 +13,13 @@ import {
   ChevronDown,
   ChevronUp,
   AlertTriangle,
+  Paperclip,
+  FileText,
+  Upload,
 } from 'lucide-react';
 import KairoLogo from './components/ui/KairoLogo';
+import DocExtractionPreviewModal from './components/DocExtractionPreviewModal';
+import { formatBytesCompact, CLIENT_MAX_PDF_PAGES } from './utils/pdfClient';
 
 function renderInlineTokens(text, keyPrefix = 'inl') {
   if (!text) return null;
@@ -409,7 +414,7 @@ function ActionProposalCard({ proposal, onConfirm, onCancel }) {
   );
 }
 
-export default function ChatDesk({ isOpen, onClose, chatState = null }) {
+export default function ChatDesk({ isOpen, onClose, chatState = null, onOpenClassroomSubject = null }) {
   // Fallback standalone shared hook when mounted directly without App chatState prop
   const fallbackStore = useSharedKairoChat();
   const store = chatState || fallbackStore;
@@ -422,6 +427,17 @@ export default function ChatDesk({ isOpen, onClose, chatState = null }) {
     learningProfile,
     updateLearningProfile,
     messages,
+    attachedPdf,
+    activeDocument,
+    docJobState,
+    selectPdfAttachment,
+    updatePdfPageRange,
+    removePdfAttachment,
+    cancelPdfExtraction,
+    startPdfExtractionAndOrganize,
+    setDocPreviewOpen,
+    confirmCurriculumImport,
+    deleteActiveDocument,
     isLoading,
     lastFailedPrompt,
     sarvamStatus,
@@ -435,9 +451,11 @@ export default function ChatDesk({ isOpen, onClose, chatState = null }) {
 
   const [inputText, setInputText] = useState('');
   const [showPrefs, setShowPrefs] = useState(false);
+  const [isDraggingPdf, setIsDraggingPdf] = useState(false);
 
   const messagesEndRef = useRef(null);
   const inputRef = useRef(null);
+  const pdfInputRef = useRef(null);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -494,7 +512,55 @@ export default function ChatDesk({ isOpen, onClose, chatState = null }) {
         if (e.target === e.currentTarget) onClose?.();
       }}
     >
-      <div className="w-full h-[100dvh] md:h-[88vh] md:max-h-[780px] md:max-w-3xl flex flex-col font-mono shadow-none md:shadow-[8px_8px_0px_#1B1B1B] border-0 md:border-2 md:border-[#1B1B1B] bg-[#1B1B1B] text-[#F7F0E8] rounded-none md:rounded-[3px] overflow-hidden">
+      <input
+        ref={pdfInputRef}
+        type="file"
+        accept="application/pdf,.pdf"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) {
+            if (mode !== 'coach') switchMode('coach');
+            selectPdfAttachment?.(f);
+          }
+          e.target.value = '';
+        }}
+        className="hidden"
+        aria-label="Upload Syllabus PDF"
+      />
+      <div
+        onDragOver={(e) => {
+          if (e.dataTransfer?.types?.includes('Files')) {
+            e.preventDefault();
+            setIsDraggingPdf(true);
+          }
+        }}
+        onDragLeave={(e) => {
+          if (e.currentTarget === e.target) setIsDraggingPdf(false);
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          setIsDraggingPdf(false);
+          const f = e.dataTransfer?.files?.[0];
+          if (f) {
+            if (mode !== 'coach') switchMode('coach');
+            selectPdfAttachment?.(f);
+          }
+        }}
+        className={`relative w-full h-[100dvh] md:h-[88vh] md:max-h-[780px] md:max-w-3xl flex flex-col font-mono shadow-none md:shadow-[8px_8px_0px_#1B1B1B] border-0 md:border-2 ${
+          isDraggingPdf ? 'md:border-[#F3701E]' : 'md:border-[#1B1B1B]'
+        } bg-[#1B1B1B] text-[#F7F0E8] rounded-none md:rounded-[3px] overflow-hidden`}
+      >
+        {isDraggingPdf && (
+          <div className="absolute inset-0 z-30 bg-[#1B1B1B]/90 border-2 border-dashed border-[#F3701E] flex flex-col items-center justify-center gap-2 pointer-events-none">
+            <Upload className="w-8 h-8 text-[#F3701E]" />
+            <div className="font-pixel text-sm font-bold text-[#F7F0E8]">
+              DROP SYLLABUS PDF TO EXTRACT
+            </div>
+            <div className="text-xs text-[#C7B8AA]">
+              PDF files · Up to {CLIENT_MAX_PDF_PAGES} pages per extraction
+            </div>
+          </div>
+        )}
         {/* Terminal Header Bar */}
         <div className="border-b border-[#3A3A3A] bg-[#1B1B1B] text-[#F7F0E8] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 select-none">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -655,6 +721,7 @@ export default function ChatDesk({ isOpen, onClose, chatState = null }) {
             )}
             <span className="text-[10px]">
               {compactStats.tasks} tasks · {compactStats.subjects} subj
+              {activeDocument ? ` · 📄 ${activeDocument.filename}` : ''}
             </span>
           </div>
         </div>
@@ -890,11 +957,169 @@ export default function ChatDesk({ isOpen, onClose, chatState = null }) {
           </div>
         )}
 
+        {/* Document Attachment, Page Range Selector & Extraction Progress Strip (Skill Coach) */}
+        {mode === 'coach' &&
+          (attachedPdf || docJobState.error || activeDocument) && (
+            <div className="border-t border-[#3A3A3A] bg-[#22252B] px-3 py-2 space-y-1.5 text-[11px]">
+              {attachedPdf && (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <FileText className="w-3.5 h-3.5 text-[#F3701E] shrink-0" />
+                    <span className="font-semibold text-[#F7F0E8] truncate max-w-[180px] sm:max-w-[260px]">
+                      {attachedPdf.filename}
+                    </span>
+                    <span className="text-[10px] text-[#A39A90] shrink-0">
+                      {formatBytesCompact(attachedPdf.fileSize)} · {attachedPdf.pageCount} pg
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {attachedPdf.pageCount > CLIENT_MAX_PDF_PAGES && (
+                      <div className="flex items-center gap-1 text-[10px] bg-[#1B1B1B] border border-[#4B607F] px-1.5 py-0.5 rounded-[2px]">
+                        <span className="text-[#C7B8AA]">Pages:</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={attachedPdf.pageCount}
+                          value={attachedPdf.startPage}
+                          onChange={(e) =>
+                            updatePdfPageRange(e.target.value, attachedPdf.endPage)
+                          }
+                          aria-label="PDF start page"
+                          className="w-10 bg-transparent text-center text-[#F7F0E8] outline-none"
+                        />
+                        <span>-</span>
+                        <input
+                          type="number"
+                          min={attachedPdf.startPage}
+                          max={Math.min(
+                            attachedPdf.pageCount,
+                            attachedPdf.startPage + CLIENT_MAX_PDF_PAGES - 1
+                          )}
+                          value={attachedPdf.endPage}
+                          onChange={(e) =>
+                            updatePdfPageRange(attachedPdf.startPage, e.target.value)
+                          }
+                          aria-label="PDF end page"
+                          className="w-10 bg-transparent text-center text-[#F7F0E8] outline-none"
+                        />
+                      </div>
+                    )}
+
+                    {['uploading', 'polling', 'organizing'].includes(docJobState.stage) ? (
+                      <button
+                        type="button"
+                        onClick={cancelPdfExtraction}
+                        className="px-2 py-1 border border-[#F97066] text-[#F97066] rounded-[2px] text-[10px] font-bold cursor-pointer"
+                      >
+                        Cancel ({docJobState.progressPct}%)
+                      </button>
+                    ) : docJobState.curriculum ? (
+                      <button
+                        type="button"
+                        onClick={() => setDocPreviewOpen(true)}
+                        className="px-2.5 py-1 border border-[#1B1B1B] bg-[#4B607F] text-white rounded-[2px] text-[10px] font-bold cursor-pointer"
+                      >
+                        Open Curriculum Preview
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => startPdfExtractionAndOrganize()}
+                        className="px-2.5 py-1 border border-[#1B1B1B] bg-[#F3701E] text-[#1B1B1B] rounded-[2px] text-[10px] font-bold cursor-pointer"
+                      >
+                        Extract &amp; Preview ({attachedPdf.endPage - attachedPdf.startPage + 1}p)
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={removePdfAttachment}
+                      aria-label="Remove PDF attachment"
+                      className="p-1 text-[#C7B8AA] hover:text-white cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {['uploading', 'polling', 'organizing'].includes(docJobState.stage) && (
+                <div className="space-y-1">
+                  <div className="w-full h-1.5 bg-[#1B1B1B] border border-[#3A3A3A] overflow-hidden rounded-[2px]">
+                    <div
+                      className="h-full bg-[#F3701E] transition-all duration-300"
+                      style={{ width: `${docJobState.progressPct}%` }}
+                    />
+                  </div>
+                  <div className="text-[10px] text-[#C7B8AA]">
+                    {docJobState.stage === 'uploading'
+                      ? 'Uploading selected PDF pages to Sarvam Document AI…'
+                      : docJobState.stage === 'polling'
+                        ? 'Extracting text & page structure…'
+                        : 'Organizing topics into KAIRO Classroom format via Sarvam 105B…'}
+                  </div>
+                </div>
+              )}
+
+              {docJobState.error && (
+                <div role="alert" className="text-[10px] text-[#F97066] flex items-center gap-1.5">
+                  <AlertTriangle className="w-3 h-3 shrink-0" />
+                  <span>{docJobState.error}</span>
+                </div>
+              )}
+
+              {activeDocument && !attachedPdf && (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
+                  <span className="text-[#E8D8C9] flex items-center gap-1.5">
+                    <FileText className="w-3 h-3 text-[#F3701E]" />
+                    <span>
+                      Grounded in <strong>{activeDocument.filename}</strong> ({activeDocument.pageCount}{' '}
+                      pg) — ask page-specific questions!
+                    </span>
+                  </span>
+                  <div className="flex items-center gap-2">
+                    {docJobState.curriculum && (
+                      <button
+                        type="button"
+                        onClick={() => setDocPreviewOpen(true)}
+                        className="underline text-[#F3701E] cursor-pointer"
+                      >
+                        Preview
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={deleteActiveDocument}
+                      className="underline text-[#C7B8AA] hover:text-white cursor-pointer"
+                    >
+                      Clear Doc
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
         {/* Multiline Message Composer */}
         <form
           onSubmit={handleSubmit}
           className="border-t border-[#3A3A3A] bg-[#F7F0E8] text-[#1B1B1B] p-2.5 flex items-end gap-2"
         >
+          {mode === 'coach' && (
+            <button
+              type="button"
+              onClick={() => pdfInputRef.current?.click()}
+              disabled={isLoading || ['uploading', 'polling', 'organizing'].includes(docJobState.stage)}
+              title="Attach Syllabus PDF (max 5 pages per extraction)"
+              aria-label="Attach Syllabus PDF"
+              className="min-h-[40px] h-10 px-2.5 border border-[#1B1B1B] bg-[#FFF9F2] hover:bg-[#E8D8C9] text-[#1B1B1B] rounded-[3px] flex items-center gap-1 text-xs font-semibold shrink-0 cursor-pointer disabled:opacity-40"
+            >
+              <Paperclip className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">PDF</span>
+            </button>
+          )}
+
           <textarea
             ref={inputRef}
             rows={2}
@@ -916,6 +1141,18 @@ export default function ChatDesk({ isOpen, onClose, chatState = null }) {
           </button>
         </form>
       </div>
+
+      <DocExtractionPreviewModal
+        isOpen={Boolean(docJobState.previewOpen)}
+        onClose={() => setDocPreviewOpen(false)}
+        job={docJobState.job}
+        initialCurriculum={docJobState.curriculum}
+        onConfirmImport={confirmCurriculumImport}
+        onOpenClassroomSubject={(subj) => {
+          onOpenClassroomSubject?.(subj);
+          onClose?.();
+        }}
+      />
     </div>
   );
 }

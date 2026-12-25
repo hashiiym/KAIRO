@@ -231,6 +231,9 @@ export default function App() {
     selectedDate,
     classroomItems,
     tasks,
+    onClassroomImported: (nextRows) => {
+      handleClassroomChange(nextRows);
+    },
   });
 
   // Close workspace view selector on outside click, Escape, or arrow keys
@@ -1355,6 +1358,10 @@ export default function App() {
         onClose={() => setIsChatOpen(false)}
         setTasks={setTasks}
         chatState={sharedChat}
+        onOpenClassroomSubject={(subj) => {
+          setClassroomTarget({ subject: subj, nonce: Date.now() });
+          setActiveDeskTab('classroom');
+        }}
       />
 
       <PowerNapOverlay
