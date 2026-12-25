@@ -336,7 +336,7 @@ export function useSharedKairoChat({
   const [sarvamStatus, setSarvamStatus] = useState({
     provider: 'sarvam',
     model: 'sarvam-105b',
-    mode: 'mock',
+    mode: 'syncing',
     enabled: true,
     budget: null,
   });
@@ -469,6 +469,10 @@ export function useSharedKairoChat({
       setSarvamStatus(data);
     } catch {}
   }, []);
+
+  useEffect(() => {
+    refreshSarvamStatus();
+  }, [refreshSarvamStatus]);
 
   const updateLearningProfile = useCallback((patch) => {
     setLearningProfile((prev) => {
@@ -1270,20 +1274,21 @@ export function useSharedKairoChat({
   }, []);
 
   const clearVoiceTranscript = useCallback(() => {
-    setVoiceState({
+    setVoiceState((prev) => ({
+      ...prev,
       status: 'idle',
       transcript: '',
       detectedLanguage: null,
       sttMode: 'transcribe',
       model: 'saaras:v4',
-      mode: 'mock',
+      mode: sarvamStatus.mode || prev.mode || 'live',
       requestId: null,
       audioSeconds: 0,
       duplicate: false,
       error: '',
-    });
+    }));
     setKaiState((curr) => (['recording', 'listening', 'transcribing', 'error'].includes(curr) ? 'idle' : curr));
-  }, []);
+  }, [sarvamStatus.mode]);
 
   const updateVoiceTranscript = useCallback((nextText) => {
     setVoiceState((prev) => ({ ...prev, transcript: String(nextText ?? '') }));
@@ -1340,6 +1345,8 @@ export function useSharedKairoChat({
           setVoiceState((prev) => ({
             ...prev,
             status: 'error',
+            transcript: '',
+            mode: data.mode || sarvamStatus.mode || prev.mode,
             error: errMsg,
           }));
           setKaiState('error');

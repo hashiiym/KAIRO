@@ -336,7 +336,11 @@ export default async function handler(req, res, deps = {}) {
   });
 
   if (simulateScenario === 'success' || !isMockMode) {
-    const cachedJob = await jobStore.findCachedByFingerprint(callerId, fingerprint);
+    const cachedJob = await jobStore.findCachedByFingerprint(
+      callerId,
+      fingerprint,
+      isMockMode ? 'mock' : 'live'
+    );
     if (cachedJob) {
       pdfBuffer = null; // discard bytes immediately
       return res.status(200).json({

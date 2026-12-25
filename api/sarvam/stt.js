@@ -138,7 +138,8 @@ export default async function handler(req, res, deps = {}) {
     model: env.SARVAM_STT_MODEL,
   });
 
-  // 3. Per-user audio fingerprint deduplication (do not double-charge for the exact same audio clip)
+  // 3. Per-user audio fingerprint deduplication scoped cleanly by mock vs live mode
+  const modeLabel = isMockMode ? 'mock' : 'live';
   const cacheMap =
     globalThis.__KAIRO_STT_CACHE__ || (globalThis.__KAIRO_STT_CACHE__ = new Map());
   const audioFp = computeAudioFingerprint({
@@ -146,7 +147,7 @@ export default async function handler(req, res, deps = {}) {
     languageCode: sttParams.languageCode,
     mode: sttParams.mode,
   });
-  const cacheKey = `${callerId}::${audioFp}`;
+  const cacheKey = `${callerId}::${modeLabel}::${audioFp}`;
   if ((!isMockMode || !simulateScenario) && cacheMap.has(cacheKey)) {
     audioBuffer = null;
     const cached = cacheMap.get(cacheKey);

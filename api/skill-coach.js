@@ -59,16 +59,42 @@ export default async function handler(req, res, deps = {}) {
   const adminClient = deps.adminClient !== undefined ? deps.adminClient : getServiceSupabase();
   const budgetManager = deps.budgetManager || defaultBudgetManager;
 
-  // Safe GET status check (returns non-sensitive mock/live mode + budget summary)
+  // Safe GET status check (returns non-sensitive mock/live mode + live DB budget snapshot)
   if (req.method === 'GET') {
     const isMockMode = String(env.SARVAM_MOCK_MODE ?? 'true').trim().toLowerCase() !== 'false';
     const enabled = String(env.SARVAM_ENABLED ?? 'true').trim().toLowerCase() !== 'false';
+    let budget = budgetManager.getSnapshot();
+    if (adminClient) {
+      try {
+        const { data: dbBudget } = await adminClient
+          .from('sarvam_budget_state')
+          .select('total_allocation, protected_reserve, development_spent, phase_limit, kill_switch')
+          .eq('id', 'global')
+          .maybeSingle();
+        if (dbBudget) {
+          const total = Number(dbBudget.total_allocation) || budget.totalAllocation;
+          const reserve = Number(dbBudget.protected_reserve) || budget.protectedReserve;
+          const phaseLimit = Number(dbBudget.phase_limit) || budget.maxSpendableBudget;
+          const maxSpendable = Math.min(Math.max(0, total - reserve), phaseLimit);
+          const spent = Number(dbBudget.development_spent) || 0;
+          budget = {
+            ...budget,
+            totalAllocation: total,
+            protectedReserve: reserve,
+            maxSpendableBudget: maxSpendable,
+            developmentSpent: spent,
+            remainingSpendable: Number(Math.max(0, maxSpendable - spent).toFixed(4)),
+            killSwitchActive: Boolean(dbBudget.kill_switch) || !enabled,
+          };
+        }
+      } catch {}
+    }
     return res.status(200).json({
       provider: 'sarvam',
       model: env.SARVAM_CHAT_MODEL || DEFAULT_SARVAM_MODEL,
       mode: isMockMode ? 'mock' : 'live',
       enabled,
-      budget: budgetManager.getSnapshot(),
+      budget,
     });
   }
 

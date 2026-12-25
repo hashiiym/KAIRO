@@ -1933,7 +1933,10 @@ export default function ChatDesk({ isOpen, onClose, chatState = null, onOpenClas
                 type="button"
                 onClick={() => {
                   if (voiceRecorder.isRecording) voiceRecorder.stopRecording();
-                  else voiceRecorder.startRecording();
+                  else {
+                    clearVoiceTranscript();
+                    voiceRecorder.startRecording();
+                  }
                 }}
                 disabled={isLoading || voiceState.status === 'transcribing'}
                 title={

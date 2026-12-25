@@ -342,4 +342,31 @@ test('api/skill-coach generate_learning_plan runs at 0 credits in mock mode and 
   assert.equal(resFailClosed.allowed, false);
   assert.equal(resFailClosed.status, 503);
   assert.equal(resFailClosed.reason, 'budget_persistence_unavailable');
+
+  // Verify finalize() returns real DB confirmedCredits & refreshed DB developmentSpent when usedPersistentDb=true
+  const dbSyncedBudget = createBudgetManager({
+    env: {},
+    adminClient: {
+      rpc: async () => ({ data: { allowed: true, development_spent: 1, remaining_spendable: 599 }, error: null }),
+      from: (tbl) => ({
+        select: () => ({
+          eq: () => ({
+            maybeSingle: async () =>
+              tbl === 'sarvam_usage_ledger'
+                ? { data: { mode: 'live', confirmed_credits: 1, confirmed_inr: 0.032667 }, error: null }
+                : { data: { total_allocation: 1000, protected_reserve: 400, development_spent: 1, phase_limit: 600, kill_switch: false }, error: null },
+          }),
+        }),
+      }),
+    },
+  });
+  const fin = await dbSyncedBudget.finalize({
+    requestId: 'fin_db_sync_1',
+    status: 'completed',
+    audioSeconds: 4,
+    usedPersistentDb: true,
+  });
+  assert.equal(fin.confirmedCredits, 1);
+  assert.equal(fin.snapshot.developmentSpent, 1);
+  assert.equal(fin.snapshot.remainingSpendable, 599);
 });

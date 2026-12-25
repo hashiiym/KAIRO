@@ -115,11 +115,13 @@ export function parseMultipartBuffer(buffer, contentType = '') {
 
     const nameMatch = headerStr.match(/name="([^"]+)"/i);
     const fileMatch = headerStr.match(/filename="([^"]*)"/i);
+    const typeMatch = headerStr.match(/content-type:\s*([^\r\n;]+(?:;[^\r\n]+)?)/i);
     if (nameMatch) {
       const fieldName = nameMatch[1];
       if (fileMatch) {
         files[fieldName] = {
           filename: fileMatch[1],
+          mimeType: typeMatch ? typeMatch[1].trim() : '',
           buffer: partBody,
         };
       } else {

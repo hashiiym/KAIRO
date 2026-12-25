@@ -70,15 +70,17 @@ export function createDocJobStore({ adminClient = null } = {}) {
     return null;
   }
 
-  async function findCachedByFingerprint(userId, fingerprint) {
+  async function findCachedByFingerprint(userId, fingerprint, expectedMode = null) {
     if (dbEnabled(userId)) {
       try {
-        const { data } = await adminClient
+        let q = adminClient
           .from('sarvam_document_jobs')
           .select('*')
           .eq('user_id', userId)
           .eq('fingerprint', fingerprint)
-          .in('status', ['completed', 'partially_completed'])
+          .in('status', ['completed', 'partially_completed']);
+        if (expectedMode) q = q.eq('mode', expectedMode);
+        const { data } = await q
           .order('created_at', { ascending: false })
           .limit(1)
           .maybeSingle();
@@ -90,6 +92,7 @@ export function createDocJobStore({ adminClient = null } = {}) {
       if (
         job.userId === userId &&
         job.fingerprint === fingerprint &&
+        (!expectedMode || job.mode === expectedMode) &&
         ['completed', 'partially_completed'].includes(job.status)
       ) {
         return job;

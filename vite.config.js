@@ -5,6 +5,7 @@ import tailwindcss from '@tailwindcss/vite'
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
+  const loadedByVite = (globalThis.__KAIRO_VITE_ENV_KEYS__ ||= new Set())
   for (const key of [
     'GROQ_API_KEY',
     'GEMINI_API_KEY',
@@ -38,8 +39,9 @@ export default defineConfig(({ mode }) => {
     'SARVAM_STT_MAX_BYTES',
     'SARVAM_STT_MAX_DURATION_SEC',
   ]) {
-    if (env[key] && !process.env[key]) {
+    if (env[key] !== undefined && (!process.env[key] || loadedByVite.has(key))) {
       process.env[key] = env[key]
+      loadedByVite.add(key)
     }
   }
 

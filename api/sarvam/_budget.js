@@ -404,6 +404,58 @@ export function createBudgetManager({
           p_document_pages: documentPages || 0,
           p_audio_seconds: audioSeconds || 0,
         });
+
+        const { data: ledgerRow } = await adminClient
+          .from('sarvam_usage_ledger')
+          .select('mode, confirmed_credits, confirmed_inr')
+          .eq('request_id', requestId)
+          .maybeSingle();
+
+        const { data: dbBudget } = await adminClient
+          .from('sarvam_budget_state')
+          .select('total_allocation, protected_reserve, development_spent, phase_limit, kill_switch')
+          .eq('id', 'global')
+          .maybeSingle();
+
+        const isMockRow = ledgerRow?.mode === 'mock';
+        const finalCreds =
+          isMockRow || status === 'failed'
+            ? 0
+            : Number(ledgerRow?.confirmed_credits ?? confirmedCredits);
+        const finalInr =
+          isMockRow || status === 'failed'
+            ? 0
+            : Number(ledgerRow?.confirmed_inr ?? confirmedInr);
+
+        if (dbBudget) {
+          const total = Number(dbBudget.total_allocation) || getLimits().total;
+          const reserve = Number(dbBudget.protected_reserve) || getLimits().reserve;
+          const maxSpendable = Math.min(
+            Math.max(0, total - reserve),
+            Number(dbBudget.phase_limit) || getLimits().phaseLimit
+          );
+          const spent = Number(dbBudget.development_spent) || 0;
+          developmentSpent = spent;
+          return {
+            confirmedCredits: finalCreds,
+            confirmedInr: finalInr,
+            snapshot: {
+              ...getSnapshot(),
+              totalAllocation: total,
+              protectedReserve: reserve,
+              maxSpendableBudget: maxSpendable,
+              developmentSpent: spent,
+              remainingSpendable: Number(Math.max(0, maxSpendable - spent).toFixed(4)),
+              killSwitchActive: Boolean(dbBudget.kill_switch) || getLimits().killSwitch,
+            },
+          };
+        }
+
+        return {
+          confirmedCredits: finalCreds,
+          confirmedInr: finalInr,
+          snapshot: getSnapshot(),
+        };
       } catch {}
     }
 

@@ -269,6 +269,37 @@ test('POST /api/sarvam/stt enforces auth on live, duplicate clip cache, budget r
   assert.equal(estimateSttInr(60), 0.49);
   assert.equal(estimateSttCredits(20), 1);
 
+  // Mock cache isolation: identical bytes processed in mockMode MUST NOT leak cached mock text when mockMode=false
+  const sharedClip = makePcmWavBuffer({ durationSec: 3 });
+  const mockSame = makeMockRes();
+  await sttHandler(
+    { method: 'POST', headers: { 'content-type': 'audio/wav', 'x-request-id': 'iso-m-1' }, _rawBuffer: sharedClip },
+    mockSame,
+    { mockMode: true, budgetManager, resolveUserFn: () => ({ id: 'user-iso-1' }) }
+  );
+  assert.equal(mockSame.statusCode, 200);
+  assert.equal(mockSame.body.mode, 'mock');
+
+  let calledLiveOnSameBytes = false;
+  const liveSame = makeMockRes();
+  await sttHandler(
+    { method: 'POST', headers: { 'content-type': 'audio/wav', 'x-request-id': 'iso-l-1' }, _rawBuffer: sharedClip },
+    liveSame,
+    {
+      mockMode: false,
+      budgetManager,
+      resolveUserFn: () => ({ id: 'user-iso-1' }),
+      callSttFn: async () => {
+        calledLiveOnSameBytes = true;
+        return { transcript: 'Genuine upstream text', language_code: 'en-IN' };
+      },
+    }
+  );
+  assert.equal(liveSame.statusCode, 200);
+  assert.equal(liveSame.body.mode, 'live');
+  assert.equal(calledLiveOnSameBytes, true);
+  assert.equal(liveSame.body.transcript, 'Genuine upstream text');
+
   // Permission & browser error message mapping
   assert.match(formatVoiceErrorMessage({ name: 'NotAllowedError' }), /permission denied/i);
   assert.match(formatVoiceErrorMessage({ name: 'NotFoundError' }), /No microphone/i);
