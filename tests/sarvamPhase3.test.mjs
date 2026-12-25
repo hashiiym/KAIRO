@@ -141,6 +141,7 @@ test('Sarvam STT parameter resolver preserves spoken language (transcribe/codemi
 
 test('POST /api/sarvam/stt enforces auth on live, duplicate clip cache, budget reserve protection, and mock scenarios', async () => {
   const budgetManager = createBudgetManager({
+    allowInMemoryFallback: true,
     env: {
       SARVAM_ENABLED: 'true',
       SARVAM_TOTAL_BUDGET_CREDITS: '405',

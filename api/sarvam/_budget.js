@@ -55,7 +55,11 @@ export function estimatePlanningCredits({ inputTokens = 0, outputTokens = 0 }) {
   return Number(Math.max(1, Math.min(5, Math.ceil(weighted * 2) / 2)).toFixed(4));
 }
 
-export function createBudgetManager({ adminClient = null, env = process.env } = {}) {
+export function createBudgetManager({
+  adminClient = null,
+  env = process.env,
+  allowInMemoryFallback = false,
+} = {}) {
   const ledgerRows = [];
   const seenRequests = new Set();
   const userRpmHits = new Map();
@@ -194,10 +198,13 @@ export function createBudgetManager({ adminClient = null, env = process.env } = 
                 outputTokens: estimatedOutputTokens,
               });
 
-    // Try production persistent Supabase atomic RPC first if available & user is UUID
+    // Production fail-closed invariant: all live requests MUST reserve credits against
+    // persistent Postgres RPC regardless of deployment platform unless explicitly in unit-test fallback mode.
     const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
       String(userId)
     );
+    const strictPersistentBudget = mode !== 'mock' && !allowInMemoryFallback;
+
     if (adminClient && isUuid) {
       try {
         const { data, error } = await adminClient.rpc('reserve_sarvam_credits', {
@@ -248,9 +255,34 @@ export function createBudgetManager({ adminClient = null, env = process.env } = 
             },
           };
         }
-      } catch {
-        // Fall through to mutex-protected local ledger if RPC isn't migrated yet
+        if (strictPersistentBudget && error) {
+          return {
+            allowed: false,
+            status: 503,
+            reason: 'budget_persistence_unavailable',
+            message: `Live Sarvam credit reserve unavailable (${error.message}). Request blocked to protect reserve.`,
+            snapshot: getSnapshot(),
+          };
+        }
+      } catch (rpcErr) {
+        if (strictPersistentBudget) {
+          return {
+            allowed: false,
+            status: 503,
+            reason: 'budget_persistence_unavailable',
+            message: `Live Sarvam credit reserve check failed (${rpcErr?.message || 'RPC error'}). Request blocked for safety.`,
+            snapshot: getSnapshot(),
+          };
+        }
       }
+    } else if (strictPersistentBudget) {
+      return {
+        allowed: false,
+        status: 503,
+        reason: 'budget_persistence_unavailable',
+        message: 'Live Sarvam credit ledger requires persistent Supabase service-role configuration.',
+        snapshot: getSnapshot(),
+      };
     }
 
     return await runExclusive(() => {

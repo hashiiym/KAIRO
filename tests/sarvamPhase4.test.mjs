@@ -279,6 +279,7 @@ test('api/skill-coach generate_quiz enforces 401 auth and 402 protected budget r
 
   // Exhaust cumulative budget up to protected cap (1000 - 400 = 600) or phase limit -> 402
   const tightBudget = createBudgetManager({
+    allowInMemoryFallback: true,
     env: {
       SARVAM_TOTAL_BUDGET_CREDITS: '400',
       SARVAM_PROTECTED_RESERVE_CREDITS: '400',

@@ -258,6 +258,7 @@ test('Document normalization flags partial/missing pages and curriculum organize
 
 test('Organize & Import endpoints verify ownership, enforce idempotent import, and guard Document AI protected reserve', async () => {
   const budgetManager = createBudgetManager({
+    allowInMemoryFallback: true,
     env: {
       SARVAM_ENABLED: 'true',
       SARVAM_TOTAL_BUDGET_CREDITS: '403',

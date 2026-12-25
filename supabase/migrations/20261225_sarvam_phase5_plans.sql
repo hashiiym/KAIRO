@@ -154,7 +154,7 @@ begin
       coalesce(nullif(v_task->>'id', ''), gen_random_uuid()::text),
       v_uid,
       coalesce(nullif(trim(v_task->>'title'), ''), 'Study Milestone'),
-      v_task->>'date',
+      nullif(v_task->>'date', '')::date,
       coalesce(nullif(v_task->>'time', ''), '19:00'),
       coalesce(nullif(v_task->>'priority', ''), 'MEDIUM'),
       coalesce(nullif(v_task->>'tag', ''), '#LEARN'),

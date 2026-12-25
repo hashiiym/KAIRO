@@ -27,6 +27,7 @@ export function writeCachedTaskSeries(userId, list) {
 }
 
 export async function loadTaskSeries() {
+  let authedUserId = null;
   if (supabase) {
     try {
       const {
@@ -34,6 +35,7 @@ export async function loadTaskSeries() {
         error: userErr,
       } = await supabase.auth.getUser();
       if (!userErr && user?.id) {
+        authedUserId = user.id;
         const { data, error } = await supabase
           .from('task_series')
           .select('*')
@@ -43,9 +45,13 @@ export async function loadTaskSeries() {
           writeCachedTaskSeries(user.id, data);
           return { series: data, userId: user.id, cloudSynced: true };
         }
+        return { series: readCachedTaskSeries(user.id), userId: user.id, cloudSynced: false };
       }
     } catch (err) {
       console.warn('task_series load fallback:', err?.message || err);
+      if (authedUserId) {
+        return { series: readCachedTaskSeries(authedUserId), userId: authedUserId, cloudSynced: false };
+      }
     }
   }
 

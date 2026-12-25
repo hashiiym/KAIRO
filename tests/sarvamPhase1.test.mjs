@@ -130,6 +130,7 @@ test('Response normalization preserves ambiguous dates as empty instead of fabri
 
 test('Budget manager enforces concurrent reserve protection, protected 400-credit reserve, and failed rollback', async () => {
   const mgr = createBudgetManager({
+    allowInMemoryFallback: true,
     env: {
       SARVAM_ENABLED: 'true',
       SARVAM_TOTAL_BUDGET_CREDITS: '405',

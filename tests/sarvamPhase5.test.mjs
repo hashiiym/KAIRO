@@ -284,6 +284,7 @@ test('api/skill-coach generate_learning_plan runs at 0 credits in mock mode and 
 
   // Tight budget stop -> 402
   const tightBudget = createBudgetManager({
+    allowInMemoryFallback: true,
     env: { SARVAM_TOTAL_BUDGET_CREDITS: '400', SARVAM_PROTECTED_RESERVE_CREDITS: '400' },
   });
   let liveCalled = false;
@@ -307,4 +308,38 @@ test('api/skill-coach generate_learning_plan runs at 0 credits in mock mode and 
   );
   assert.equal(resReserve.statusCode, 402);
   assert.equal(liveCalled, false);
+
+  // Fail-closed budget hardening (unconditional across all environments without allowInMemoryFallback)
+  const noDbLiveBudget = createBudgetManager({ env: {}, adminClient: null });
+  const resNoDb = await noDbLiveBudget.reserve({
+    requestId: 'live_no_db_1',
+    userId: '11111111-1111-4111-8111-111111111111',
+    product: 'chat',
+    model: 'sarvam-105b',
+    mode: 'live',
+    estimatedInputTokens: 200,
+    estimatedOutputTokens: 200,
+  });
+  assert.equal(resNoDb.allowed, false);
+  assert.equal(resNoDb.status, 503);
+  assert.equal(resNoDb.reason, 'budget_persistence_unavailable');
+
+  const brokenRpcBudget = createBudgetManager({
+    env: {},
+    adminClient: {
+      rpc: async () => ({ data: null, error: { message: 'connection refused' } }),
+    },
+  });
+  const resFailClosed = await brokenRpcBudget.reserve({
+    requestId: 'prod_fail_closed_1',
+    userId: '11111111-1111-4111-8111-111111111111',
+    product: 'chat',
+    model: 'sarvam-105b',
+    mode: 'live',
+    estimatedInputTokens: 200,
+    estimatedOutputTokens: 200,
+  });
+  assert.equal(resFailClosed.allowed, false);
+  assert.equal(resFailClosed.status, 503);
+  assert.equal(resFailClosed.reason, 'budget_persistence_unavailable');
 });
