@@ -299,6 +299,15 @@ export class StorageManager {
       reminder: t.reminder || '15m',
       completed: Boolean(t.completed),
       createdAt: t.createdAt || (Date.now() + idx),
+      ...(t.series_id ? { series_id: t.series_id } : {}),
+      ...(t.sequence_order !== undefined && t.sequence_order !== null
+        ? { sequence_order: Number(t.sequence_order) }
+        : {}),
+      ...(t.occurrence_key ? { occurrence_key: t.occurrence_key } : {}),
+      ...(t.original_scheduled_at ? { original_scheduled_at: t.original_scheduled_at } : {}),
+      ...(t.source_note_id ? { source_note_id: t.source_note_id } : {}),
+      ...(t.completed_at ? { completed_at: t.completed_at } : {}),
+      ...(Array.isArray(t.scheduling_history) ? { scheduling_history: t.scheduling_history } : {}),
     }));
 
     let saved = formatted;
@@ -325,13 +334,25 @@ export class StorageManager {
     const userId = await this.getTaskWriteUser();
     const patch = { ...updates };
     if ('tag' in patch) patch.tag = normalizeTag(patch.tag);
+    if ('completed' in patch && !('completed_at' in patch)) {
+      patch.completed_at = patch.completed ? new Date().toISOString() : null;
+    }
     this.taskRevision++;
     let saved = null;
     if (this.supabase && userId) {
-      const { data, error } = await this.supabase.from('tasks')
+      let { data, error } = await this.supabase.from('tasks')
         .update(patch).eq('id', id).eq('user_id', userId).select('*').single();
+      if (error && /completed_at|scheduling_history/i.test(error.message || '')) {
+        const legacyPatch = { ...patch };
+        delete legacyPatch.completed_at;
+        delete legacyPatch.scheduling_history;
+        const retry = await this.supabase.from('tasks')
+          .update(legacyPatch).eq('id', id).eq('user_id', userId).select('*').single();
+        data = retry.data;
+        error = retry.error;
+      }
       if (error) throw new Error('Task update failed: ' + error.message);
-      saved = { ...data, tag: normalizeTag(data.tag) };
+      saved = { ...data, ...(patch.completed_at !== undefined ? { completed_at: data.completed_at ?? patch.completed_at } : {}), tag: normalizeTag(data.tag) };
       if (this.currentUserId !== userId) throw new Error('Your active account changed.');
     }
     this.taskRevision++;

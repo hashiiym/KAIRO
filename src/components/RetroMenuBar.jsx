@@ -22,6 +22,7 @@ import {
   Timer,
   Moon,
   Music,
+  StickyNote,
   Check,
 } from 'lucide-react';
 import { sound } from '../utils/audio';
@@ -36,6 +37,7 @@ const NAV_ITEMS = [
   { id: 'classroom', label: 'Classroom' },
   { id: 'syllabus', label: 'Syllabus' },
   { id: 'habits', label: 'Habits' },
+  { id: 'notes', label: 'Notes' },
 ];
 
 export default function RetroMenuBar({
@@ -62,6 +64,8 @@ export default function RetroMenuBar({
   napStatus,
   onToggleMusic,
   isMusicOpen,
+  onToggleQuickNotes,
+  isQuickNotesOpen,
   theme,
   onThemeChange,
   density,
@@ -554,6 +558,26 @@ export default function RetroMenuBar({
                     <span>Music</span>
                   </span>
                   {isMusicOpen && (
+                    <span className="text-[10px] font-bold px-1.5 py-0.5 bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)] rounded-[2px]">
+                      OPEN
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    sound.playClick();
+                    onToggleQuickNotes?.();
+                    closeMenus();
+                  }}
+                  className="w-full text-left px-3 py-1.5 hover:bg-[var(--kairo-primary)] hover:text-[var(--kairo-primary-fg)] flex items-center justify-between gap-2 cursor-pointer"
+                >
+                  <span className="flex items-center gap-2">
+                    <StickyNote className="w-3.5 h-3.5 shrink-0" />
+                    <span>Quick Notes</span>
+                  </span>
+                  {isQuickNotesOpen && (
                     <span className="text-[10px] font-bold px-1.5 py-0.5 bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)] rounded-[2px]">
                       OPEN
                     </span>

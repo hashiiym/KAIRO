@@ -471,6 +471,25 @@ KAIRO includes a floating, draggable retro `MUSIC` utility accessible via **View
   3. Only three scopes are requested: `user-read-playback-state`, `user-read-currently-playing`, `user-modify-playback-state`.
 - **Development-Mode Limitations:** Apps in Spotify Development Mode require **Spotify Premium** for playback commands and are limited to explicitly allowlisted dashboard users until approved for Extended Quota Mode. Separation of playback devices does not exempt an app from Spotify Developer Policy restrictions.
 
+### Smart Task Scheduling, Plan Analytics & Notes Desk (V2.2)
+
+- **Smart Task Modal (`Single Task`, `Recurring`, `Task Plan`):**
+  - **Single Task** preserves the standard task creation and editing workflow.
+  - **Recurring Tasks** schedule repeating activities (daily, selected weekdays, weekly, monthly with short-month/leap-year clamping, every N days/weeks, or custom) with an editable preview (bounded to 120 occurrences).
+  - **Task Plans** divide long-term roadmaps into sequential milestones across preferred weekdays/intervals with deadline feasibility warnings, conflict alerts, and editable previews.
+- **Plan Management & Deterministic Analytics:** Open **Tasks → Task Plans** to track active/completed/archived plans, apply scoped edits (`This occurrence only`, `This & future`, `All unfinished`), preview **Smart Rescheduling** (keep, single, shift remaining, or redistribute before deadline) preserving completed history, and inspect deterministic SVGs (planned vs. actual curve, weekly completions, on-time rate) with optional on-demand AI insights.
+- **Unified Notes Desk & Floating Quick Notes:** Access **Notes Desk** from the Workspace selector (with `[TEXT]` and `[ECHO]` badges, pinning, archiving, debounced auto-save, offline draft preservation, manual Convert to Task, and optional AI action extraction via `POST /api/notes/analyze`) and toggle **View → Quick Notes** for a draggable desktop window / mobile bottom sheet synced to the same `notes` table.
+
+### KAIRO Echo — Transcript-First Voice Hardware Backend (Hardware Standby)
+
+KAIRO prepares a transcript-first ingestion API for the upcoming ESP32-C3 + INMP441 portable recorder without permanently storing MP3/WAV audio in Supabase.
+
+- **Default Standby State:** KAIRO Echo hardware endpoints (`POST /api/echo/transcribe`, `/api/echo/devices`) and pairing actions are **disabled by default** (`VITE_ECHO_ENABLED=false`, `ECHO_ENABLED=false`) until physical hardware is ready. Manual Notes Desk, Quick Notes, and Task Plans work independently without Echo.
+- **Database Setup:** Apply `supabase/migrations/20261223_smart_plans_notes_echo.sql` in the Supabase SQL Editor before using cloud Task Plans, Notes Desk, or Echo Device pairing. Never expose `SUPABASE_SERVICE_ROLE_KEY` in frontend code or `VITE_*` variables.
+- **Server Environment Variables:** Configure `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `GROQ_API_KEY`, and optionally `GROQ_ECHO_MODEL=whisper-large-v3-turbo`, `ECHO_MAX_BYTES=3500000` (under Vercel's 4.5 MB request body ceiling), `ECHO_MAX_DURATION_SEC=65`, `ECHO_MAX_REQUESTS_PER_MIN=15`. Set `VITE_ECHO_ENABLED=true` and `ECHO_ENABLED=true` when connecting hardware.
+- **Groq Retention & Limits:** Audio buffers are held strictly in volatile memory during transcription (`POST /api/echo/transcribe` using `whisper-large-v3-turbo`, preserving English, Malayalam, and mixed speech) and discarded immediately once the verified `notes` row is stored in Supabase. Review Groq Cloud API data-retention settings in the Groq Console; free-tier inference enforces ~25 MB file limits and RPM/RPD quotas.
+- **Audio Contract (ESP32 Firmware):** Upload 16 kHz, 16-bit, Mono PCM WAV (<= 60s recommended) via `POST /api/echo/transcribe` with `Authorization: Bearer kairo_echo_<token>` and a stable `x-capture-id` (or multipart `capture_id` + `file` fields). Devices only delete local MicroSD WAV files upon HTTP `200`/`201` with `"status": "saved"`. See **Notes Desk → Echo Devices** for credential rotation, revocation, live API docs, and the built-in browser WAV upload simulator (physical ESP32 hardware has not been tested in this release).
+
 ### Project status / roadmap
 
 | Milestone | Status in the supplied V2 development context |
