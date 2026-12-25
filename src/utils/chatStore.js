@@ -7,6 +7,7 @@ import {
   inspectPdfFile,
 } from './pdfClient.js';
 import { computeEvidenceBasedProgress } from './skillCoachAnalytics.js';
+import { emitKaiAchievement } from './kaiBehavior.js';
 import {
   buildConfirmedLearningPlanPayload,
   scheduleLearningPlanMilestones,
@@ -1553,7 +1554,22 @@ export function useSharedKairoChat({
         );
         setKaiState(evalRec.scorePct >= 70 ? 'success' : 'responding');
         setTimeout(() => setKaiState((curr) => (curr === 'success' || curr === 'responding' ? 'idle' : curr)), 1400);
-        sound.playComplete?.();
+        if (evalRec.scorePct >= 70) {
+          emitKaiAchievement({
+            type: 'celebrate',
+            reason: 'quiz_passed',
+            dedupKey: `quiz:${messageId}`,
+            major: evalRec.scorePct === 100,
+          });
+          sound.playComplete?.();
+        } else {
+          emitKaiAchievement({
+            type: 'encouraging',
+            reason: 'quiz_encouragement',
+            dedupKey: `quiz:${messageId}`,
+            major: false,
+          });
+        }
         return { ok: true, evaluation: evalRec };
       } catch (err) {
         setKaiState('error');

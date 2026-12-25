@@ -19,6 +19,7 @@ import KaiFloatingCompanion from './components/kai/KaiFloatingCompanion';
 import { useSpotify } from './hooks/useSpotify';
 import { useSharedKairoChat } from './utils/chatStore';
 import { loadKaiPreferences, saveKaiPreferences } from './utils/kaiPreferences';
+import { emitKaiAchievement } from './utils/kaiBehavior';
 import RetroButton from './components/ui/RetroButton';
 import { storage, supabase } from './utils/storage';
 import { notifications } from './utils/notifications';
@@ -555,6 +556,14 @@ export default function App() {
         window.alert('Not all study records were updated. ' + (failure?.reason?.message || 'Please retry.'));
         return false;
       }
+      if (completed) {
+        emitKaiAchievement({
+          type: 'celebrate',
+          reason: 'study_milestone',
+          dedupKey: `study:${task.id}`,
+          major: false,
+        });
+      }
       return true;
     } finally {
       keys.forEach(key => pendingStudyWrites.current.delete(key));
@@ -562,8 +571,24 @@ export default function App() {
   };
 
   const handleUpdateTask = async (id, updates) => {
+    const prevTask = tasks.find((t) => t.id === id);
     try {
-      return await storage.updateTask(id, updates);
+      const saved = await storage.updateTask(id, updates);
+      if (saved && updates?.completed === true && !prevTask?.completed) {
+        const seriesId = prevTask?.series_id || saved.series_id;
+        const siblings = seriesId ? tasks.filter((t) => t.series_id === seriesId) : [];
+        const planNowCompleted =
+          seriesId &&
+          siblings.length > 0 &&
+          siblings.every((t) => t.id === id || Boolean(t.completed));
+        emitKaiAchievement({
+          type: 'celebrate',
+          reason: planNowCompleted ? 'learning_plan_completed' : 'task_completed',
+          dedupKey: planNowCompleted ? `plan:${seriesId}` : `task:${id}`,
+          major: Boolean(planNowCompleted),
+        });
+      }
+      return saved;
     } catch (error) {
       window.alert(error.message || 'Unable to save task changes.');
       return false;
@@ -1475,6 +1500,7 @@ export default function App() {
         onHide={() => updateKaiPrefs((prev) => ({ ...prev, visible: false }))}
         onOpenStudio={() => setIsKaiStudioOpen(true)}
         onExpandFullChat={() => setIsChatOpen(true)}
+        isChatOpen={isChatOpen}
         isPomodoroRunning={isPomodoroRunning}
         isAnyModalOpen={
           isTaskModalOpen ||

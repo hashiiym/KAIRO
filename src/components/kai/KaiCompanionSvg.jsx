@@ -16,6 +16,9 @@ export default function KaiCompanionSvg({
   size = 76,
   reducedMotion = false,
   preferences = DEFAULT_KAI_PREFERENCES,
+  dragTiltDeg = 0,
+  isSettling = false,
+  majorMilestone = false,
   className = '',
 }) {
   const uid = useId().replace(/:/g, '');
@@ -33,9 +36,13 @@ export default function KaiCompanionSvg({
   const isListening = exp === 'recording' || exp === 'listening';
   const isThinking = exp === 'thinking' || exp === 'transcribing';
   const isSpeaking = exp === 'responding' || exp === 'speaking';
-  const isCelebrate = exp === 'celebrate' || exp === 'success';
-  const isFocus = exp === 'focus';
-  const isSleeping = exp === 'sleeping' || exp === 'resting';
+  const isCelebrate = exp === 'celebrate' || exp === 'celebrating' || exp === 'success';
+  const isHappy = exp === 'happy';
+  const isPlayful = exp === 'playful';
+  const isRelaxed = exp === 'relaxed';
+  const isEncouraging = exp === 'encouraging';
+  const isFocus = exp === 'focus' || exp === 'focused';
+  const isSleeping = exp === 'sleeping' || exp === 'sleepy' || exp === 'resting';
   const isError = exp === 'error';
   const isCurious = exp === 'curious';
 
@@ -45,20 +52,48 @@ export default function KaiCompanionSvg({
   const bodyAnimClass =
     reducedMotion || !floatingEnabled
       ? ''
-      : isCelebrate
-        ? 'kai-body-celebrate'
-        : isError
-          ? 'kai-body-error'
-          : isFocus || isSleeping
-            ? 'kai-body-focus'
-            : 'kai-body-idle';
+      : isSettling
+        ? 'kai-body-settle'
+        : isCelebrate
+          ? 'kai-body-celebrate'
+          : isPlayful
+            ? 'kai-body-playful'
+            : isError
+              ? 'kai-body-error'
+              : isSleeping
+                ? 'kai-body-sleepy'
+                : isFocus || isRelaxed
+                  ? 'kai-body-focus'
+                  : 'kai-body-idle';
 
-  const headTiltDeg = isCurious ? -3.5 : isThinking ? 2.5 : isListening ? -2 : 0;
+  const finAnimLeft =
+    reducedMotion || !floatingEnabled || isFocus || isSleeping ? '' : 'kai-fin-left';
+  const finAnimRight =
+    reducedMotion || !floatingEnabled || isFocus || isSleeping ? '' : 'kai-fin-right';
 
-  // Preserve soft coral warning tint on error; otherwise apply chosen CRT eye & LED glow colors
+  const baseHeadTilt = isCurious
+    ? -3.5
+    : isPlayful
+      ? 4.2
+      : isThinking
+        ? 2.5
+        : isListening
+          ? -2
+          : isEncouraging
+            ? -2.5
+            : isRelaxed
+              ? 1.2
+              : 0;
+  const headTiltDeg = Math.max(-11, Math.min(11, baseHeadTilt + (Number(dragTiltDeg) || 0)));
+
+  // Preserve soft coral warning tint on error; encouraging keeps soft warm green/amber
   const crtColor = isError ? '#FF9A7A' : pal.eyeBaseColor;
   const glowColor = isError ? '#F3701E' : pal.ledGlowColor;
-  const antennaColor = isError ? '#FF8B66' : isListening ? '#F3701E' : pal.antennaHalo;
+  const antennaColor = isError
+    ? '#FF8B66'
+    : isListening || isCelebrate
+      ? '#F3701E'
+      : pal.antennaHalo;
 
   const shellGradId = `kaiShell_${uid}`;
   const lowerGradId = `kaiLower_${uid}`;
@@ -125,13 +160,14 @@ export default function KaiCompanionSvg({
         transform={`rotate(${headTiltDeg} 80 76)`}
         style={{ transition: reducedMotion ? 'none' : 'transform 220ms ease' }}
       >
-        {/* Lower-body-matched side fins with subtle pale rim */}
+        {/* Lower-body-matched side fins with gentle motion */}
         <path
           d="M25 68 C17 70, 15 84, 24 91 C29 94, 34 90, 35 84 Z"
           fill={pal.finFill}
           stroke={pal.finRim}
           strokeWidth="1.2"
           strokeOpacity="0.65"
+          className={finAnimLeft}
         />
         <path
           d="M135 68 C143 70, 145 84, 136 91 C131 94, 126 90, 125 84 Z"
@@ -139,7 +175,24 @@ export default function KaiCompanionSvg({
           stroke={pal.finRim}
           strokeWidth="1.2"
           strokeOpacity="0.65"
+          className={finAnimRight}
         />
+
+        {/* Lightweight local achievement sparkles (Celebrate only, hidden in reduced-motion) */}
+        {isCelebrate && !reducedMotion && (
+          <g>
+            <circle cx="22" cy="34" r="2.4" fill="#F3701E" className="kai-spark" />
+            <circle cx="138" cy="34" r="2.4" fill={pal.ledGlowColor} className="kai-spark" />
+            <rect x="78" y="2" width="4" height="4" rx="1" fill="#F3701E" className="kai-spark" />
+            {majorMilestone && (
+              <>
+                <circle cx="14" cy="54" r="2" fill={pal.eyeBaseColor} className="kai-spark" />
+                <circle cx="146" cy="54" r="2" fill="#F3701E" className="kai-spark" />
+                <circle cx="96" cy="8" r="2.2" fill={pal.ledGlowColor} className="kai-spark" />
+              </>
+            )}
+          </g>
+        )}
 
         {/* Lower chassis & thruster */}
         <path
@@ -211,11 +264,29 @@ export default function KaiCompanionSvg({
               <path d="M90 58 Q97 62 104 58" stroke={crtColor} strokeWidth="3.2" strokeLinecap="round" />
               <circle cx="80" cy="69" r="2" fill={crtColor} fillOpacity="0.8" />
             </>
-          ) : isCelebrate ? (
+          ) : isCelebrate || isHappy ? (
             <>
               <path d="M55 60 Q63 50 71 60" stroke={crtColor} strokeWidth="3.6" strokeLinecap="round" />
               <path d="M89 60 Q97 50 105 60" stroke={crtColor} strokeWidth="3.6" strokeLinecap="round" />
               <path d="M74 68 Q80 73 86 68" stroke={crtColor} strokeWidth="2.8" strokeLinecap="round" />
+            </>
+          ) : isPlayful ? (
+            <>
+              <rect x="55.5" y="49" width="14" height="18" rx="5.5" fill={crtColor} />
+              <path d="M90 59 Q97 52 104 59" stroke={crtColor} strokeWidth="3.4" strokeLinecap="round" />
+              <path d="M74 68 Q80 72 86 68" stroke={crtColor} strokeWidth="2.6" strokeLinecap="round" />
+            </>
+          ) : isEncouraging ? (
+            <>
+              <path d="M55 59 Q63 54 70 59" stroke={crtColor} strokeWidth="3.2" strokeLinecap="round" />
+              <path d="M90 59 Q97 54 105 59" stroke={crtColor} strokeWidth="3.2" strokeLinecap="round" />
+              <path d="M75 69 Q80 72 85 69" stroke={crtColor} strokeWidth="2.4" strokeLinecap="round" />
+            </>
+          ) : isRelaxed ? (
+            <>
+              <rect x="56" y="53" width="13.5" height="12.5" rx="5" fill={crtColor} />
+              <rect x="90.5" y="53" width="13.5" height="12.5" rx="5" fill={crtColor} />
+              <path d="M76 70 Q80 72 84 70" stroke={crtColor} strokeWidth="2.4" strokeLinecap="round" />
             </>
           ) : isError ? (
             <>
@@ -244,18 +315,24 @@ export default function KaiCompanionSvg({
             </g>
           )}
 
-          {/* Expressive pill mouth */}
-          {!isSleeping && !isCelebrate && !isError && (
-            <rect
-              x="76"
-              y="69"
-              width="8"
-              height="3.2"
-              rx="1.6"
-              fill={crtColor}
-              className={!reducedMotion && (isSpeaking || isListening) ? 'kai-mouth-talk' : ''}
-            />
-          )}
+          {/* Expressive pill mouth (standard moods) */}
+          {!isSleeping &&
+            !isCelebrate &&
+            !isHappy &&
+            !isPlayful &&
+            !isEncouraging &&
+            !isRelaxed &&
+            !isError && (
+              <rect
+                x="76"
+                y="69"
+                width="8"
+                height="3.2"
+                rx="1.6"
+                fill={crtColor}
+                className={!reducedMotion && (isSpeaking || isListening) ? 'kai-mouth-talk' : ''}
+              />
+            )}
         </g>
 
         {/* Bottom bezel rivets & KAI vent wordmark */}

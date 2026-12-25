@@ -27,6 +27,16 @@ import {
   computeKaiRenderedSize,
   getKaiPosStorageKey,
 } from '../../utils/kaiPreferences';
+import {
+  KAI_GESTURE_TIMINGS,
+  KAI_MOOD_PRIORITY_BUSY,
+  computeDirectionalEyeOffset,
+  computeDragBodyTiltDeg,
+  getAutonomousMoodConfig,
+  pickNextAutonomousMood,
+  resolveEffectiveKaiExpression,
+  subscribeKaiAchievements,
+} from '../../utils/kaiBehavior';
 
 function readAccountSavedPos(authUserId) {
   try {
@@ -55,6 +65,7 @@ export default function KaiFloatingCompanion({
   onOpenStudio,
   onExpandFullChat,
   isAnyModalOpen = false,
+  isChatOpen = false,
   isPomodoroRunning = false,
 }) {
   const prefs = preferences || DEFAULT_KAI_PREFERENCES;
@@ -85,10 +96,17 @@ export default function KaiFloatingCompanion({
   const [isCompactOpen, setIsCompactOpen] = useState(false);
   const [isHovered, setIsHovered] = useState(false);
   const [isFocusInside, setIsFocusInside] = useState(false);
+  const [isTouchMenuOpen, setIsTouchMenuOpen] = useState(false);
   const [roamingPaused, setRoamingPaused] = useState(false);
   const [isFocusMode, setIsFocusMode] = useState(false);
   const [isResting, setIsResting] = useState(false);
-  const [playfulCurious, setPlayfulCurious] = useState(false);
+  const [autonomousMood, setAutonomousMood] = useState('idle');
+  const [activeReaction, setActiveReaction] = useState(null); // { type, major }
+  const [dragTiltDeg, setDragTiltDeg] = useState(0);
+  const [isSettling, setIsSettling] = useState(false);
+  const [isTabHidden, setIsTabHidden] = useState(() =>
+    typeof document !== 'undefined' ? document.visibilityState === 'hidden' : false
+  );
   const [isUserTyping, setIsUserTyping] = useState(false);
   const [eyeOffset, setEyeOffset] = useState({ x: 0, y: 0 });
   const [compactInput, setCompactInput] = useState('');
@@ -129,8 +147,16 @@ export default function KaiFloatingCompanion({
   }, [pos]);
 
   const dragStartRef = useRef(null);
-  const suppressNextClickRef = useRef(false);
+  const usedPointerGestureRef = useRef(false);
   const hideToolbarTimerRef = useRef(null);
+  const longPressTimerRef = useRef(null);
+  const tapTimerRef = useRef(null);
+  const lastTapTsRef = useRef(0);
+  const reactionTimerRef = useRef(null);
+  const settleTimerRef = useRef(null);
+  const glanceResetTimerRef = useRef(null);
+  const isGlancingRef = useRef(false);
+  const lastAutonomousMoodRef = useRef('idle');
   const lastActivityRef = useRef(Date.now());
   const messagesEndRef = useRef(null);
   const prevHomePosRef = useRef(prefs.homePosition);
@@ -158,11 +184,51 @@ export default function KaiFloatingCompanion({
     setIsHovered(true);
   }, []);
 
+  const triggerReaction = useCallback((type, durationMs, major = false) => {
+    if (reactionTimerRef.current) clearTimeout(reactionTimerRef.current);
+    setActiveReaction({ type, major });
+    reactionTimerRef.current = setTimeout(() => {
+      setActiveReaction(null);
+      reactionTimerRef.current = null;
+    }, durationMs);
+  }, []);
+
   useEffect(() => {
     return () => {
       if (hideToolbarTimerRef.current) clearTimeout(hideToolbarTimerRef.current);
+      if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
+      if (tapTimerRef.current) clearTimeout(tapTimerRef.current);
+      if (reactionTimerRef.current) clearTimeout(reactionTimerRef.current);
+      if (settleTimerRef.current) clearTimeout(settleTimerRef.current);
+      if (glanceResetTimerRef.current) clearTimeout(glanceResetTimerRef.current);
     };
   }, []);
+
+  // Pause non-essential animation timers whenever browser tab is hidden
+  useEffect(() => {
+    if (typeof document === 'undefined') return undefined;
+    const handleVisibility = () => {
+      setIsTabHidden(document.visibilityState === 'hidden');
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => document.removeEventListener('visibilitychange', handleVisibility);
+  }, []);
+
+  // Subscribe to deduplicated real application achievements (zero API calls)
+  useEffect(() => {
+    return subscribeKaiAchievements((detail) => {
+      lastActivityRef.current = Date.now();
+      setIsResting(false);
+      if (detail.type === 'encouraging') {
+        triggerReaction('encouraging', KAI_GESTURE_TIMINGS.encouragingMs, false);
+        return;
+      }
+      const duration = detail.major
+        ? KAI_GESTURE_TIMINGS.majorCelebrateMs
+        : KAI_GESTURE_TIMINGS.minorCelebrateMs;
+      triggerReaction('celebrate', duration, Boolean(detail.major));
+    });
+  }, [triggerReaction]);
 
   // Reload account-scoped saved position cleanly when account changes
   useEffect(() => {
@@ -285,9 +351,11 @@ export default function KaiFloatingCompanion({
 
   // Local resting/sleeping check calibrated to selected movement personality (0 API calls)
   useEffect(() => {
+    if (isTabHidden) return undefined;
     const iv = setInterval(() => {
       if (
         !isCompactOpen &&
+        !isChatOpen &&
         !isHovered &&
         !isDragging &&
         !isLoading &&
@@ -297,42 +365,157 @@ export default function KaiFloatingCompanion({
       }
     }, 5000);
     return () => clearInterval(iv);
-  }, [isCompactOpen, isHovered, isDragging, isLoading, personality.restTimeoutMs]);
+  }, [
+    isTabHidden,
+    isCompactOpen,
+    isChatOpen,
+    isHovered,
+    isDragging,
+    isLoading,
+    personality.restTimeoutMs,
+  ]);
 
-  // Smooth local cursor-following eyes (respects cursorFollowEyes setting & reduced motion)
-  useEffect(() => {
-    if (!isVisible || reducedMotion || !prefs.cursorFollowEyes || isFocusMode || isResting) {
-      setEyeOffset({ x: 0, y: 0 });
-      return;
-    }
-    let frame = 0;
-    const handleMove = (e) => {
-      if (frame) return;
-      frame = requestAnimationFrame(() => {
-        frame = 0;
-        const cx = posRef.current.x + widgetSize / 2;
-        const cy = posRef.current.y + widgetSize / 2;
-        const dx = (e.clientX - cx) / 140;
-        const dy = (e.clientY - cy) / 140;
-        setEyeOffset({
-          x: Math.max(-3.6, Math.min(3.6, dx * 3.2)),
-          y: Math.max(-2.6, Math.min(2.6, dy * 2.4)),
-        });
-      });
-    };
-    window.addEventListener('pointermove', handleMove, { passive: true });
-    return () => {
-      if (frame) cancelAnimationFrame(frame);
-      window.removeEventListener('pointermove', handleMove);
-    };
-  }, [isVisible, reducedMotion, prefs.cursorFollowEyes, isFocusMode, isResting, widgetSize]);
-
-  // Autonomous desktop roaming between safe viewport margin anchors (personality-paced, 0 AI calls)
+  // Smooth local cursor-following eyes + temporary directional glance toward clicks/taps
   useEffect(() => {
     if (
       !isVisible ||
-      !effectiveRoaming ||
+      isTabHidden ||
+      reducedMotion ||
+      !prefs.cursorFollowEyes ||
+      isFocusMode ||
+      isResting
+    ) {
+      setEyeOffset({ x: 0, y: 0 });
+      return undefined;
+    }
+
+    let frame = 0;
+    const handleMove = (e) => {
+      if (frame || isDragging || isGlancingRef.current) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        setEyeOffset(
+          computeDirectionalEyeOffset(e.clientX, e.clientY, posRef.current, widgetSize, 1)
+        );
+      });
+    };
+
+    const handleGlobalTapGlance = (e) => {
+      // Dismiss mobile long-press bar if tapping outside KAI without blocking normal clicks
+      const targetEl = e.target;
+      if (targetEl?.closest?.('[data-testid="kai-floating-companion"]')) return;
+      setIsTouchMenuOpen(false);
+      if (isDragging) return;
+      isGlancingRef.current = true;
+      setEyeOffset(
+        computeDirectionalEyeOffset(e.clientX, e.clientY, posRef.current, widgetSize, 1.15)
+      );
+      if (glanceResetTimerRef.current) clearTimeout(glanceResetTimerRef.current);
+      glanceResetTimerRef.current = setTimeout(() => {
+        isGlancingRef.current = false;
+        setEyeOffset({ x: 0, y: 0 });
+      }, KAI_GESTURE_TIMINGS.glanceHoldMs);
+    };
+
+    window.addEventListener('pointermove', handleMove, { passive: true });
+    window.addEventListener('pointerdown', handleGlobalTapGlance, { passive: true, capture: true });
+    return () => {
+      if (frame) cancelAnimationFrame(frame);
+      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointerdown', handleGlobalTapGlance, { capture: true });
+    };
+  }, [
+    isVisible,
+    isTabHidden,
+    reducedMotion,
+    prefs.cursorFollowEyes,
+    isFocusMode,
+    isResting,
+    isDragging,
+    widgetSize,
+  ]);
+
+  const isChatBusy = KAI_MOOD_PRIORITY_BUSY.has(String(kaiState || 'idle').toLowerCase());
+
+  // Bounded, non-repetitive autonomous mood engine (yields immediately to any real app state)
+  useEffect(() => {
+    if (
+      !isVisible ||
+      isTabHidden ||
+      reducedMotion ||
+      isChatBusy ||
       isCompactOpen ||
+      isChatOpen ||
+      isDragging ||
+      isHovered ||
+      isAnyModalOpen ||
+      isFocusMode ||
+      isPomodoroRunning ||
+      isResting ||
+      Boolean(activeReaction)
+    ) {
+      setAutonomousMood('idle');
+      return undefined;
+    }
+
+    const cfg = getAutonomousMoodConfig(prefs.movementPersonality);
+    let cancelled = false;
+    let mainTimer = null;
+    let resetTimer = null;
+
+    const scheduleNext = () => {
+      const delay =
+        cfg.minIntervalMs +
+        Math.round(Math.random() * Math.max(500, cfg.maxIntervalMs - cfg.minIntervalMs));
+      mainTimer = setTimeout(() => {
+        if (cancelled) return;
+        const picked = pickNextAutonomousMood({
+          personalityId: prefs.movementPersonality,
+          lastMood: lastAutonomousMoodRef.current,
+        });
+        lastAutonomousMoodRef.current = picked.mood;
+        setAutonomousMood(picked.mood);
+        resetTimer = setTimeout(() => {
+          if (!cancelled) {
+            setAutonomousMood('idle');
+            scheduleNext();
+          }
+        }, picked.durationMs);
+      }, delay);
+    };
+
+    scheduleNext();
+    return () => {
+      cancelled = true;
+      if (mainTimer) clearTimeout(mainTimer);
+      if (resetTimer) clearTimeout(resetTimer);
+    };
+  }, [
+    isVisible,
+    isTabHidden,
+    reducedMotion,
+    prefs.movementPersonality,
+    isChatBusy,
+    isCompactOpen,
+    isChatOpen,
+    isDragging,
+    isHovered,
+    isAnyModalOpen,
+    isFocusMode,
+    isPomodoroRunning,
+    isResting,
+    activeReaction,
+  ]);
+
+  // Autonomous roaming between safe margin anchors (desktop full, mobile conservative, 0 AI calls)
+  useEffect(() => {
+    if (
+      !isVisible ||
+      isTabHidden ||
+      !effectiveRoaming ||
+      isChatBusy ||
+      isCompactOpen ||
+      isChatOpen ||
       isDragging ||
       isHovered ||
       isUserTyping ||
@@ -340,37 +523,74 @@ export default function KaiFloatingCompanion({
       isFocusMode ||
       isPomodoroRunning
     ) {
-      return;
+      return undefined;
     }
 
-    const timer = setInterval(() => {
-      if (typeof window === 'undefined' || window.innerWidth < 768) return;
-      const vw = window.innerWidth;
-      const vh = window.innerHeight;
-      const safeAnchors = [
-        { x: vw - widgetSize - 24, y: vh - widgetSize - 24 }, // Bottom-right home
-        { x: vw - widgetSize - 24, y: Math.round(vh * 0.56) }, // Right margin mid
-        { x: 20, y: vh - widgetSize - 24 }, // Bottom-left safe edge
-        { x: vw - widgetSize - 28, y: 110 }, // Top-right below header
-      ];
-      const curr = posRef.current;
-      const candidates = safeAnchors.filter(
-        (a) => Math.hypot(a.x - curr.x, a.y - curr.y) > 40
-      );
-      if (candidates.length === 0) return;
-      const pick = candidates[Math.floor(Math.random() * candidates.length)];
-      setPos(clampKaiPosition(pick, widgetSize, vw, vh));
-      if (Math.random() < personality.curiousGlanceChance) {
-        setPlayfulCurious(true);
-        setTimeout(() => setPlayfulCurious(false), 1800);
-      }
-    }, personality.roamIntervalMs);
+    let timer = null;
+    let cancelled = false;
+    const scheduleRoam = () => {
+      const jitter = Math.round(personality.roamIntervalMs * (0.75 + Math.random() * 0.5));
+      timer = setTimeout(() => {
+        if (cancelled || typeof window === 'undefined') return;
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        if (vw < 768) {
+          // Conservative mobile roaming: relaxed never roams; bottom corners only with minimal distraction
+          if (prefs.movementPersonality !== 'relaxed') {
+            const leftCorner = computeKaiHomePosition({
+              homePosition: 'bottom-left',
+              widgetSize,
+              viewportWidth: vw,
+              viewportHeight: vh,
+            });
+            const rightCorner = computeKaiHomePosition({
+              homePosition: 'bottom-right',
+              widgetSize,
+              viewportWidth: vw,
+              viewportHeight: vh,
+            });
+            const curr = posRef.current;
+            const target =
+              Math.abs(curr.x - rightCorner.x) < Math.abs(curr.x - leftCorner.x)
+                ? leftCorner
+                : rightCorner;
+            setPos(clampKaiPosition(target, widgetSize, vw, vh));
+          }
+          scheduleRoam();
+          return;
+        }
 
-    return () => clearInterval(timer);
+        const safeAnchors = [
+          { x: vw - widgetSize - 24, y: vh - widgetSize - 24 },
+          { x: vw - widgetSize - 24, y: Math.round(vh * 0.56) },
+          { x: 20, y: vh - widgetSize - 24 },
+          { x: vw - widgetSize - 28, y: 110 },
+        ];
+        const curr = posRef.current;
+        const candidates = safeAnchors.filter(
+          (a) => Math.hypot(a.x - curr.x, a.y - curr.y) > 40
+        );
+        if (candidates.length > 0) {
+          const pick = candidates[Math.floor(Math.random() * candidates.length)];
+          setPos(clampKaiPosition(pick, widgetSize, vw, vh));
+        }
+        scheduleRoam();
+      }, jitter);
+    };
+
+    scheduleRoam();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
   }, [
     isVisible,
+    isTabHidden,
     effectiveRoaming,
+    prefs.movementPersonality,
+    isChatBusy,
     isCompactOpen,
+    isChatOpen,
     isDragging,
     isHovered,
     isUserTyping,
@@ -379,7 +599,6 @@ export default function KaiFloatingCompanion({
     isPomodoroRunning,
     widgetSize,
     personality.roamIntervalMs,
-    personality.curiousGlanceChance,
   ]);
 
   useEffect(() => {
@@ -414,30 +633,47 @@ export default function KaiFloatingCompanion({
   if (!isVisible) return null;
 
   // Derived real-event expression priority (0 API calls)
-  const effectiveExpression =
-    kaiState && kaiState !== 'idle'
-      ? kaiState
-      : isFocusMode || isPomodoroRunning
-        ? 'focus'
-        : (isHovered && !isCompactOpen) || playfulCurious
-          ? 'curious'
-          : isResting
-            ? 'sleeping'
-            : 'idle';
+  const effectiveExpression = resolveEffectiveKaiExpression({
+    chatKaiState: kaiState,
+    isFocusMode,
+    isPomodoroRunning,
+    activeReaction,
+    isDragging,
+    isHovered,
+    isCompactOpen,
+    isChatOpen,
+    isResting,
+    autonomousMood,
+  });
 
   const handlePointerDown = (e) => {
     if (e.button && e.button !== 0) return;
     lastActivityRef.current = Date.now();
     setIsResting(false);
+    usedPointerGestureRef.current = true;
     e.currentTarget.setPointerCapture?.(e.pointerId);
-    dragStartRef.current = {
+
+    const dragObj = {
       pointerId: e.pointerId,
       clientX: e.clientX,
       clientY: e.clientY,
+      lastX: e.clientX,
       startX: pos.x,
       startY: pos.y,
       moved: false,
+      longPressFired: false,
     };
+    dragStartRef.current = dragObj;
+
+    if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
+    longPressTimerRef.current = setTimeout(() => {
+      if (dragStartRef.current === dragObj && !dragObj.moved) {
+        dragObj.longPressFired = true;
+        setIsTouchMenuOpen(true);
+        setIsHovered(true);
+        sound.playClick?.();
+      }
+    }, KAI_GESTURE_TIMINGS.longPressMs);
   };
 
   const handlePointerMove = (e) => {
@@ -445,8 +681,16 @@ export default function KaiFloatingCompanion({
     if (!drag || drag.pointerId !== e.pointerId) return;
     const dx = e.clientX - drag.clientX;
     const dy = e.clientY - drag.clientY;
-    if (!drag.moved && Math.hypot(dx, dy) >= 6) {
+    const stepX = e.clientX - drag.lastX;
+    drag.lastX = e.clientX;
+
+    if (!drag.moved && Math.hypot(dx, dy) >= KAI_GESTURE_TIMINGS.dragDistancePx) {
       drag.moved = true;
+      if (longPressTimerRef.current) {
+        clearTimeout(longPressTimerRef.current);
+        longPressTimerRef.current = null;
+      }
+      setIsTouchMenuOpen(false);
       setIsDragging(true);
       setRoamingPaused(true); // respect manual user repositioning
     }
@@ -454,6 +698,24 @@ export default function KaiFloatingCompanion({
       const w = typeof window === 'undefined' ? 1280 : window.innerWidth;
       const h = typeof window === 'undefined' ? 840 : window.innerHeight;
       setPos(clampKaiPosition({ x: drag.startX + dx, y: drag.startY + dy }, widgetSize, w, h));
+      setDragTiltDeg(computeDragBodyTiltDeg(stepX));
+      if (prefs.cursorFollowEyes && !reducedMotion) {
+        setEyeOffset(
+          computeDirectionalEyeOffset(e.clientX, e.clientY, posRef.current, widgetSize, 1.15)
+        );
+      }
+    }
+  };
+
+  const finishDragSettling = () => {
+    setDragTiltDeg(0);
+    setEyeOffset({ x: 0, y: 0 });
+    if (!reducedMotion) {
+      setIsSettling(true);
+      if (settleTimerRef.current) clearTimeout(settleTimerRef.current);
+      settleTimerRef.current = setTimeout(() => {
+        setIsSettling(false);
+      }, KAI_GESTURE_TIMINGS.settleMs);
     }
   };
 
@@ -461,23 +723,75 @@ export default function KaiFloatingCompanion({
     const drag = dragStartRef.current;
     if (!drag || drag.pointerId !== e.pointerId) return;
     dragStartRef.current = null;
+    if (longPressTimerRef.current) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+
     if (drag.moved) {
-      suppressNextClickRef.current = true;
-      setTimeout(() => {
-        suppressNextClickRef.current = false;
-      }, 100);
       setIsDragging(false);
+      finishDragSettling();
       try {
         localStorage.setItem(getKaiPosStorageKey(authUserId), JSON.stringify(posRef.current));
       } catch {}
+      setTimeout(() => {
+        usedPointerGestureRef.current = false;
+      }, 80);
+      return;
     }
+
+    if (drag.longPressFired) {
+      setTimeout(() => {
+        usedPointerGestureRef.current = false;
+      }, 80);
+      return;
+    }
+
+    // Distinguish single tap (happy bounce + chat toggle) vs double tap (playful wiggle only)
+    const now = Date.now();
+    if (tapTimerRef.current && now - lastTapTsRef.current <= KAI_GESTURE_TIMINGS.doubleTapMs) {
+      clearTimeout(tapTimerRef.current);
+      tapTimerRef.current = null;
+      lastTapTsRef.current = 0;
+      sound.playClick?.();
+      triggerReaction('playful', KAI_GESTURE_TIMINGS.playfulWiggleMs, false);
+    } else {
+      lastTapTsRef.current = now;
+      tapTimerRef.current = setTimeout(() => {
+        tapTimerRef.current = null;
+        lastActivityRef.current = Date.now();
+        setIsResting(false);
+        sound.playClick?.();
+        triggerReaction('happy', KAI_GESTURE_TIMINGS.tapBounceMs, false);
+        setIsCompactOpen((prev) => !prev);
+      }, KAI_GESTURE_TIMINGS.doubleTapMs);
+    }
+
+    setTimeout(() => {
+      usedPointerGestureRef.current = false;
+    }, 80);
+  };
+
+  const handlePointerCancel = (e) => {
+    const drag = dragStartRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    dragStartRef.current = null;
+    if (longPressTimerRef.current) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    setIsDragging(false);
+    finishDragSettling();
+    usedPointerGestureRef.current = false;
   };
 
   const handleTriggerClick = () => {
-    if (suppressNextClickRef.current) return;
+    // Pointer taps are already discriminated by handlePointerUp; keep fallback for programmatic .click()
+    if (usedPointerGestureRef.current) return;
     lastActivityRef.current = Date.now();
     setIsResting(false);
     sound.playClick?.();
+    triggerReaction('happy', KAI_GESTURE_TIMINGS.tapBounceMs, false);
     setIsCompactOpen((prev) => !prev);
   };
 
@@ -549,7 +863,7 @@ export default function KaiFloatingCompanion({
         )
       : 80;
 
-  const toolbarVisible = (isHovered || isFocusInside) && !isDragging && !isCompactOpen;
+  const toolbarVisible = (isHovered || isFocusInside || isTouchMenuOpen) && !isDragging && !isCompactOpen;
   const toolbarBelow = pos.y < 126;
   const toolbarAlignClass =
     pos.x < 96
@@ -602,7 +916,7 @@ export default function KaiFloatingCompanion({
         {toolbarVisible && (
           <div
             data-testid="kai-hover-toolbar"
-            className={`hidden md:flex absolute ${toolbarAlignClass} ${
+            className={`${isTouchMenuOpen ? 'flex' : 'hidden md:flex'} absolute ${toolbarAlignClass} ${
               toolbarBelow ? 'top-full pt-1.5' : 'bottom-full pb-1.5'
             } z-40`}
           >
@@ -685,11 +999,12 @@ export default function KaiFloatingCompanion({
         <div
           role="button"
           tabIndex={0}
-          aria-label={`KAI Learning Companion (${effectiveExpression}). Click or press Enter to open quick chat, drag or use arrow keys to move.`}
+          aria-label={`KAI Learning Companion (${effectiveExpression}). Tap to open quick chat, double-tap for playful reaction, long-press for controls, or drag to move.`}
           aria-expanded={isCompactOpen}
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerCancel}
           onClick={handleTriggerClick}
           onKeyDown={handleKeyDown}
           style={{ width: `${widgetSize}px`, height: `${widgetSize}px` }}
@@ -702,6 +1017,9 @@ export default function KaiFloatingCompanion({
             eyeOffset={eyeOffset}
             size={widgetSize}
             preferences={prefs}
+            dragTiltDeg={dragTiltDeg}
+            isSettling={isSettling}
+            majorMilestone={Boolean(activeReaction?.major)}
             reducedMotion={reducedMotion}
           />
         </div>

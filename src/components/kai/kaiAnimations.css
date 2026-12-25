@@ -7,6 +7,15 @@
   }
 }
 
+@keyframes kaiSleepyBob {
+  0%, 100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  50% {
+    transform: translateY(2.5px) rotate(-1.5deg);
+  }
+}
+
 @keyframes kaiShadowPulse {
   0%, 100% {
     transform: scaleX(1) scaleY(1);
@@ -39,6 +48,36 @@
   }
   75% {
     transform: translateY(-7px) rotate(-2deg);
+  }
+}
+
+@keyframes kaiPlayfulWiggle {
+  0%, 100% {
+    transform: translateY(0px) rotate(0deg);
+  }
+  20% {
+    transform: translateY(-4px) rotate(-6deg);
+  }
+  45% {
+    transform: translateY(-2px) rotate(6deg);
+  }
+  70% {
+    transform: translateY(-3px) rotate(-4deg);
+  }
+  85% {
+    transform: translateY(-1px) rotate(3deg);
+  }
+}
+
+@keyframes kaiPointerSettle {
+  0% {
+    transform: translateY(-3px) scale(1.03);
+  }
+  55% {
+    transform: translateY(2px) scale(0.985);
+  }
+  100% {
+    transform: translateY(0px) scale(1);
   }
 }
 
@@ -77,18 +116,62 @@
   }
 }
 
+@keyframes kaiFinFlapLeft {
+  0%, 100% {
+    transform: rotate(0deg);
+  }
+  50% {
+    transform: rotate(-7deg);
+  }
+}
+
+@keyframes kaiFinFlapRight {
+  0%, 100% {
+    transform: rotate(0deg);
+  }
+  50% {
+    transform: rotate(7deg);
+  }
+}
+
+@keyframes kaiSparkPop {
+  0%, 100% {
+    opacity: 0.25;
+    transform: translateY(2px) scale(0.75);
+  }
+  50% {
+    opacity: 1;
+    transform: translateY(-5px) scale(1.15);
+  }
+}
+
 .kai-body-idle {
   animation: kaiHoverBob 3.4s ease-in-out infinite;
   transform-origin: center;
 }
 
 .kai-body-focus {
-  animation: kaiHoverBob 5.2s ease-in-out infinite;
+  animation: kaiHoverBob 5.4s ease-in-out infinite;
+  transform-origin: center;
+}
+
+.kai-body-sleepy {
+  animation: kaiSleepyBob 4.6s ease-in-out infinite;
   transform-origin: center;
 }
 
 .kai-body-celebrate {
-  animation: kaiCelebrateHop 0.9s ease-in-out infinite;
+  animation: kaiCelebrateHop 0.85s ease-in-out infinite;
+  transform-origin: center;
+}
+
+.kai-body-playful {
+  animation: kaiPlayfulWiggle 0.9s ease-in-out 2;
+  transform-origin: center;
+}
+
+.kai-body-settle {
+  animation: kaiPointerSettle 0.36s cubic-bezier(0.22, 1, 0.36, 1) 1;
   transform-origin: center;
 }
 
@@ -121,15 +204,39 @@
   transform-origin: center;
 }
 
+.kai-fin-left {
+  animation: kaiFinFlapLeft 2.8s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: right center;
+}
+
+.kai-fin-right {
+  animation: kaiFinFlapRight 2.8s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: left center;
+}
+
+.kai-spark {
+  animation: kaiSparkPop 1s ease-in-out infinite;
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .kai-body-idle,
   .kai-body-focus,
+  .kai-body-sleepy,
   .kai-body-celebrate,
+  .kai-body-playful,
+  .kai-body-settle,
   .kai-body-error,
   .kai-shadow-pulse,
   .kai-eyes-blink,
   .kai-mouth-talk,
-  .kai-antenna-orb {
+  .kai-antenna-orb,
+  .kai-fin-left,
+  .kai-fin-right,
+  .kai-spark {
     animation: none !important;
   }
 }
