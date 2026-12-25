@@ -131,6 +131,89 @@ export async function createTaskSeriesWithTasks(seriesInput, taskRows) {
   }
 }
 
+/**
+ * Atomic confirmation helper for Phase 5 Learning Plans.
+ * Uses transactional `create_sarvam_learning_plan` RPC when present, with safe
+ * duplicate guard + compensating fallback when RPC migration is not yet applied.
+ */
+export async function createLearningPlanAtomically({ actionId, seriesInput, taskRows }) {
+  if (!Array.isArray(taskRows) || taskRows.length === 0) {
+    throw new Error('Select at least one learning session before confirming.');
+  }
+
+  const userId = await storage.getTaskWriteUser();
+  const seriesId = seriesInput.id || generateUuid();
+  const dates = taskRows.map((t) => t.date).filter(Boolean).sort();
+  const nowIso = new Date().toISOString();
+
+  const preparedSeries = {
+    id: seriesId,
+    ...(userId ? { user_id: userId } : {}),
+    name: String(seriesInput.name || 'Learning Plan').trim(),
+    description: String(seriesInput.description || '').trim(),
+    series_type: 'sequence',
+    start_date: seriesInput.start_date || dates[0],
+    end_date: seriesInput.end_date || dates[dates.length - 1] || null,
+    scheduling_config: seriesInput.scheduling_config || {},
+    timezone: seriesInput.timezone || 'Asia/Kolkata',
+    archived_at: null,
+    created_at: nowIso,
+    updated_at: nowIso,
+  };
+
+  const preparedTasks = taskRows.map((row, idx) => ({
+    ...row,
+    id: row.id || generateUuid(),
+    series_id: seriesId,
+    sequence_order: row.sequence_order ?? idx + 1,
+    occurrence_key: row.occurrence_key || `${seriesId}::learn::${idx + 1}`,
+    original_scheduled_at: row.original_scheduled_at || `${row.date}T${row.time || '19:00'}`,
+    tag: normalizeTag(row.tag || '#LEARN'),
+  }));
+
+  if (supabase && userId && actionId) {
+    try {
+      const { data, error } = await supabase.rpc('create_sarvam_learning_plan', {
+        p_action_id: actionId,
+        p_series: preparedSeries,
+        p_tasks: preparedTasks,
+      });
+
+      if (!error && data?.series_id) {
+        // Hydrate client caches immediately after verified atomic RPC commit
+        const refreshedTasks = await storage.fetchFromSupabase(userId);
+        const cacheKeyId = userId || 'anon';
+        const existingSeries = readCachedTaskSeries(cacheKeyId).filter((s) => s.id !== seriesId);
+        writeCachedTaskSeries(cacheKeyId, [preparedSeries, ...existingSeries]);
+        return {
+          series: preparedSeries,
+          tasks: Array.isArray(refreshedTasks)
+            ? refreshedTasks.filter((t) => t.series_id === seriesId)
+            : preparedTasks,
+          atomicRpc: true,
+        };
+      }
+
+      if (error && (error.code === '23505' || /duplicate/i.test(error.message || ''))) {
+        throw new Error('This learning plan was already scheduled previously.');
+      }
+
+      // If migration RPC hasn't been deployed yet (PGRST202 / function does not exist), fall back safely
+      if (error && !/PGRST202|does not exist|could not find the function/i.test(error.message || error.code || '')) {
+        throw new Error(`Atomic plan confirmation failed: ${error.message}`);
+      }
+    } catch (rpcErr) {
+      if (/already scheduled/i.test(rpcErr?.message || '')) throw rpcErr;
+      if (!/PGRST202|does not exist|could not find/i.test(rpcErr?.message || '')) {
+        throw rpcErr;
+      }
+    }
+  }
+
+  const res = await createTaskSeriesWithTasks(preparedSeries, preparedTasks);
+  return { ...res, atomicRpc: false };
+}
+
 export async function updateTaskSeriesMetadata(seriesId, updates) {
   const userId = await storage.getTaskWriteUser();
   const patch = {

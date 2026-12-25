@@ -23,9 +23,11 @@ import {
   BarChart2,
   CheckCircle2,
   HelpCircle,
+  Calendar,
 } from 'lucide-react';
 import KairoLogo from './components/ui/KairoLogo';
 import DocExtractionPreviewModal from './components/DocExtractionPreviewModal';
+import LearningPlanPreviewCard from './components/LearningPlanPreviewCard';
 import ProgressBar from './components/ui/ProgressBar';
 import { formatBytesCompact, CLIENT_MAX_PDF_PAGES } from './utils/pdfClient';
 
@@ -660,6 +662,15 @@ export default function ChatDesk({ isOpen, onClose, chatState = null, onOpenClas
     generatePracticeQuiz,
     submitQuizAttempt,
     proposeRevisionTaskForConcept,
+    generateLearningPlan,
+    updateLearningPlanPreviewLocal,
+    confirmLearningPlanPreview,
+    cancelLearningPlanPreview,
+    openPlanFromCoach,
+    tasks,
+    classroomItems,
+    syllabusItems,
+    googleEvents,
     isLoading,
     lastFailedPrompt,
     sarvamStatus,
@@ -674,6 +685,15 @@ export default function ChatDesk({ isOpen, onClose, chatState = null, onOpenClas
   const [inputText, setInputText] = useState('');
   const [showPrefs, setShowPrefs] = useState(false);
   const [coachTab, setCoachTab] = useState('chat'); // 'chat' | 'progress'
+  const [showPlanBuilder, setShowPlanBuilder] = useState(false);
+  const [planGoal, setPlanGoal] = useState('');
+  const [planStartDate, setPlanStartDate] = useState(() =>
+    new Date(Date.now() + 86400_000).toISOString().split('T')[0]
+  );
+  const [planTargetDate, setPlanTargetDate] = useState('');
+  const [planDailyMinutes, setPlanDailyMinutes] = useState(45);
+  const [planPreferredTime, setPlanPreferredTime] = useState('19:00');
+  const [planIncludeWeekends, setPlanIncludeWeekends] = useState(true);
   const [isDraggingPdf, setIsDraggingPdf] = useState(false);
   const [copiedVoice, setCopiedVoice] = useState(false);
 
@@ -688,19 +708,24 @@ export default function ChatDesk({ isOpen, onClose, chatState = null, onOpenClas
   const inputRef = useRef(null);
   const pdfInputRef = useRef(null);
 
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
   useEffect(() => {
     if (!isOpen) return;
     refreshSarvamStatus();
     setTimeout(() => inputRef.current?.focus(), 100);
 
     const handleKey = (e) => {
-      if (e.key === 'Escape') onClose?.();
+      if (e.key === 'Escape') onCloseRef.current?.();
     };
     window.addEventListener('keydown', handleKey);
     return () => {
       window.removeEventListener('keydown', handleKey);
     };
-  }, [isOpen, onClose, refreshSarvamStatus]);
+  }, [isOpen, refreshSarvamStatus]);
 
   const {
     isRecording: isMicRecording,
@@ -1316,6 +1341,38 @@ export default function ChatDesk({ isOpen, onClose, chatState = null, onOpenClas
                     />
                   )}
 
+                  {msg.learningPlanPreview && (
+                    <LearningPlanPreviewCard
+                      preview={msg.learningPlanPreview}
+                      messageId={msg.id}
+                      existingTasks={tasks}
+                      classroomItems={classroomItems}
+                      syllabusItems={syllabusItems}
+                      googleEvents={googleEvents}
+                      onUpdatePreview={updateLearningPlanPreviewLocal}
+                      onConfirm={confirmLearningPlanPreview}
+                      onCancel={cancelLearningPlanPreview}
+                      onRegenerate={(mid) => {
+                        const prevObj = msg.learningPlanPreview;
+                        generateLearningPlan({
+                          goalPrompt: prevObj?.goalPrompt || prevObj?.plan?.objective,
+                          planConfig: prevObj?.scheduleState?.effectiveConfig,
+                          replaceMessageId: mid,
+                        });
+                      }}
+                      onOpenPlan={(seriesId) => openPlanFromCoach?.(seriesId)}
+                      onExplainTopic={(topicTitle) =>
+                        sendMessage(`Explain "${topicTitle}" clearly with one practical example.`)
+                      }
+                      onQuizTopic={(topicTitle) => generatePracticeQuiz({ topic: topicTitle })}
+                      onOpenClassroom={(subj) => {
+                        onOpenClassroomSubject?.(subj);
+                        onClose?.();
+                      }}
+                      onOpenProgress={() => setCoachTab('progress')}
+                    />
+                  )}
+
                   {Array.isArray(msg.proposals) &&
                     msg.proposals.map((prop) => (
                       <ActionProposalCard
@@ -1382,6 +1439,24 @@ export default function ChatDesk({ isOpen, onClose, chatState = null, onOpenClas
               >
                 Quiz Me
               </button>
+              <button
+                type="button"
+                disabled={isLoading}
+                onClick={() => {
+                  sound.playClick();
+                  setCoachTab('chat');
+                  setPlanDailyMinutes(learningProfile.dailyMinutes || 45);
+                  setShowPlanBuilder((v) => !v);
+                }}
+                className={`px-2 py-0.5 border rounded-[2px] font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-40 ${
+                  showPlanBuilder
+                    ? 'border-[#F3701E] bg-[#F3701E] text-[#1B1B1B]'
+                    : 'border-[#4B607F] bg-[#1B1B1B] hover:border-[#F3701E] text-[#F7F0E8]'
+                }`}
+              >
+                <Calendar className="w-3 h-3" />
+                <span>Plan My Learning</span>
+              </button>
             </div>
             <div className="flex items-center gap-1 text-[10px]">
               {[
@@ -1407,6 +1482,119 @@ export default function ChatDesk({ isOpen, onClose, chatState = null, onOpenClas
               ))}
             </div>
           </div>
+        )}
+
+        {/* Compact Learning Plan Builder Strip (Skill Coach mode) */}
+        {mode === 'coach' && showPlanBuilder && (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (isLoading) return;
+              const goal =
+                planGoal.trim() ||
+                learningProfile.objective ||
+                learningProfile.subject ||
+                'Improve weak topics from recent progress';
+              setShowPlanBuilder(false);
+              await generateLearningPlan({
+                goalPrompt: goal,
+                planConfig: {
+                  startDate: planStartDate,
+                  targetDate: planTargetDate,
+                  dailyMinutes: Number(planDailyMinutes) || 45,
+                  preferredTime: planPreferredTime || '19:00',
+                  includeWeekends: planIncludeWeekends,
+                },
+              });
+            }}
+            className="border-t border-[#F3701E]/60 bg-[#22252B] px-3 py-2.5 space-y-2 text-[11px]"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-bold text-[#F3701E] text-[10px]">
+                PERSONALIZED LEARNING PLAN GENERATOR
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowPlanBuilder(false)}
+                className="text-[10px] text-[#C7B8AA] hover:text-white cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-6 gap-2">
+              <div className="sm:col-span-2">
+                <label className="block text-[9px] text-[#A39A90] mb-0.5">
+                  Learning Goal (optional if profile set)
+                </label>
+                <input
+                  type="text"
+                  aria-label="Learning goal prompt"
+                  value={planGoal}
+                  onChange={(e) => setPlanGoal(e.target.value)}
+                  placeholder="e.g. Teach me Embedded C in 14 days"
+                  className="w-full px-2 py-1 bg-[#1B1B1B] border border-[#4B607F] rounded-[2px] text-[#F7F0E8] outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-[9px] text-[#A39A90] mb-0.5">Start Date</label>
+                <input
+                  type="date"
+                  value={planStartDate}
+                  onChange={(e) => setPlanStartDate(e.target.value)}
+                  className="w-full px-1.5 py-1 bg-[#1B1B1B] border border-[#4B607F] rounded-[2px] text-[#F7F0E8]"
+                />
+              </div>
+              <div>
+                <label className="block text-[9px] text-[#A39A90] mb-0.5">Target Date</label>
+                <input
+                  type="date"
+                  value={planTargetDate}
+                  onChange={(e) => setPlanTargetDate(e.target.value)}
+                  className="w-full px-1.5 py-1 bg-[#1B1B1B] border border-[#4B607F] rounded-[2px] text-[#F7F0E8]"
+                />
+              </div>
+              <div>
+                <label className="block text-[9px] text-[#A39A90] mb-0.5">Daily / Time</label>
+                <div className="flex gap-1">
+                  <select
+                    value={String(planDailyMinutes)}
+                    onChange={(e) => setPlanDailyMinutes(Number(e.target.value))}
+                    className="w-1/2 px-1 py-1 bg-[#1B1B1B] border border-[#4B607F] rounded-[2px] text-[#F7F0E8]"
+                  >
+                    {[30, 45, 60, 90, 120].map((m) => (
+                      <option key={m} value={String(m)}>
+                        {m}m
+                      </option>
+                    ))}
+                  </select>
+                  <input
+                    type="time"
+                    value={planPreferredTime}
+                    onChange={(e) => setPlanPreferredTime(e.target.value)}
+                    className="w-1/2 px-1 py-1 bg-[#1B1B1B] border border-[#4B607F] rounded-[2px] text-[#F7F0E8]"
+                  />
+                </div>
+              </div>
+              <div className="flex items-end justify-between gap-1.5">
+                <label className="flex items-center gap-1 text-[10px] text-[#E8D8C9] pb-1 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={planIncludeWeekends}
+                    onChange={(e) => setPlanIncludeWeekends(e.target.checked)}
+                  />
+                  <span>Wknds</span>
+                </label>
+                <button
+                  type="submit"
+                  disabled={isLoading}
+                  className="px-2.5 py-1 border border-[#1B1B1B] bg-[#F3701E] text-[#1B1B1B] font-bold rounded-[2px] text-[10px] cursor-pointer disabled:opacity-40"
+                >
+                  Generate
+                </button>
+              </div>
+            </div>
+          </form>
         )}
 
         {/* Document Attachment, Page Range Selector & Extraction Progress Strip (Skill Coach) */}

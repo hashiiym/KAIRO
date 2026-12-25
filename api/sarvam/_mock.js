@@ -298,3 +298,167 @@ export function generateMockQuizEvaluationFeedback({
     ? `[MOCK MODE · 0 CREDITS] Solid effort (${pct}%). You handled the core concepts well, and **${weak.join(', ')}** stood out for quick review. Review the explanations below or schedule a targeted revision task!`
     : `[MOCK MODE · 0 CREDITS] Excellent work (${pct}%)! All tested concepts look solid—consider marking the topic Revised in Classroom.`;
 }
+
+export function generateMockLearningPlanCompletion({
+  profile = {},
+  goalPrompt = '',
+  planConfig = {},
+  weakConcepts = [],
+  contextData = '',
+} = {}) {
+  const lang = String(profile?.language || 'en').toLowerCase();
+  const promptText = String(goalPrompt || profile?.objective || '').trim();
+  const cleanGoal = promptText || `${profile?.subject || 'Embedded Systems'} Structured Study Plan`;
+  const dailyMinutes = Math.max(15, Math.min(180, Number(planConfig?.dailyMinutes || profile?.dailyMinutes) || 45));
+  const weakList = (Array.isArray(weakConcepts) ? weakConcepts : []).filter(Boolean).slice(0, 3);
+  const weakPrimary = weakList[0] || '';
+  const slotDur = Math.min(60, dailyMinutes);
+  const hasDocRef = /\[DOC\s*·/i.test(String(contextData || ''));
+
+  const isMl = lang === 'ml';
+  const isMix = lang === 'manglish';
+
+  const isQuizFix = /weak|quiz|score|last/i.test(promptText);
+  const isMicro = /microcontroller|stm32|embedded|gpio|timer|uart/i.test(promptText + ' ' + (profile?.subject || ''));
+
+  const milestones = [];
+
+  if (weakPrimary) {
+    milestones.push({
+      title: isMl
+        ? `ദുർബല ആശയം ശക്തിപ്പെടുത്തൽ: ${weakPrimary}`
+        : `Targeted Repair & Drill: ${weakPrimary}`,
+      activityType: 'Revise',
+      durationMinutes: Math.min(slotDur, 45),
+      prerequisites: [],
+      expectedOutcome: `Resolve recent quiz gap in ${weakPrimary} before advancing.`,
+      weaknessRef: weakPrimary,
+      topicHint: weakPrimary,
+      rationaleNote: 'Extra revision time allocated due to missed quiz evidence.',
+    });
+  }
+
+  if (isQuizFix && weakList.length > 1) {
+    for (const w of weakList.slice(1)) {
+      milestones.push({
+        title: `Guided Practice: ${w}`,
+        activityType: 'Practise',
+        durationMinutes: Math.min(slotDur, 40),
+        prerequisites: weakPrimary ? [weakPrimary] : [],
+        expectedOutcome: `Achieve >=80% accuracy on ${w} problems.`,
+        weaknessRef: w,
+        topicHint: w,
+        rationaleNote: 'Prioritized from evidence-backed weak concept list.',
+      });
+    }
+  }
+
+  if (isMicro) {
+    milestones.push(
+      {
+        title: isMl ? 'Binary, Bitwise & Register Masks അടിസ്ഥാനം' : 'Bitwise Operators & Register Masking',
+        activityType: 'Learn',
+        durationMinutes: slotDur,
+        prerequisites: [],
+        expectedOutcome: 'Confidently set, clear, and toggle hardware bits safely.',
+        weaknessRef: weakPrimary || null,
+        topicHint: 'Bitwise Operations',
+      },
+      {
+        title: 'Pointer Arithmetic & Volatile Hardware Flags',
+        activityType: 'Practise',
+        durationMinutes: slotDur,
+        prerequisites: ['Bitwise Operators & Register Masking'],
+        expectedOutcome: 'Read/write memory-mapped registers cleanly in C.',
+        weaknessRef: null,
+        topicHint: 'GPIO Registers',
+      },
+      {
+        title: 'Timers, Interrupts & ISR Latency Drills',
+        activityType: 'Learn',
+        durationMinutes: slotDur,
+        prerequisites: ['Pointer Arithmetic & Volatile Hardware Flags'],
+        expectedOutcome: 'Configure hardware timer interrupts without blocking loops.',
+        weaknessRef: null,
+        topicHint: 'Interrupts',
+      },
+      {
+        title: isMix ? 'Mid-Plan Diagnostic Quiz & Weak Check' : 'Diagnostic Check & Concept Recall Quiz',
+        activityType: 'Quiz',
+        durationMinutes: Math.min(slotDur, 30),
+        prerequisites: ['Timers, Interrupts & ISR Latency Drills'],
+        expectedOutcome: 'Identify any remaining timing or pointer edge cases.',
+        weaknessRef: null,
+        topicHint: '',
+      },
+      {
+        title: 'Mini UART / GPIO Hands-on Firmware Build',
+        activityType: 'Project',
+        durationMinutes: Math.min(dailyMinutes, 60),
+        prerequisites: ['Diagnostic Check & Concept Recall Quiz'],
+        expectedOutcome: 'Combine registers, interrupts, and serial debugging in one exercise.',
+        weaknessRef: null,
+        topicHint: '',
+      }
+    );
+  } else {
+    milestones.push(
+      {
+        title: isMl ? 'അടിസ്ഥാന ആശയങ്ങളുടെ വ്യക്തത' : `Core Foundations: ${cleanGoal.slice(0, 48)}`,
+        activityType: 'Learn',
+        durationMinutes: slotDur,
+        prerequisites: [],
+        expectedOutcome: 'Grasp core vocabulary, mental models, and structure.',
+        weaknessRef: weakPrimary || null,
+        topicHint: '',
+      },
+      {
+        title: 'Worked Examples & Guided Exercises',
+        activityType: 'Practise',
+        durationMinutes: slotDur,
+        prerequisites: [`Core Foundations: ${cleanGoal.slice(0, 48)}`],
+        expectedOutcome: 'Solve standard problem patterns independently.',
+        weaknessRef: null,
+        topicHint: '',
+      },
+      {
+        title: 'Timed Practice Quiz & Gap Diagnosis',
+        activityType: 'Quiz',
+        durationMinutes: Math.min(slotDur, 30),
+        prerequisites: ['Worked Examples & Guided Exercises'],
+        expectedOutcome: 'Pinpoint weak steps via deterministic score check.',
+        weaknessRef: null,
+        topicHint: '',
+      },
+      {
+        title: 'Final Revision & Readiness Assessment',
+        activityType: 'Assessment',
+        durationMinutes: Math.min(slotDur, 45),
+        prerequisites: ['Timed Practice Quiz & Gap Diagnosis'],
+        expectedOutcome: 'Confirm syllabus mastery and long-term retention.',
+        weaknessRef: weakPrimary || null,
+        topicHint: '',
+      }
+    );
+  }
+
+  return {
+    id: `mock-plan-${Date.now()}`,
+    usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
+    choices: [
+      {
+        message: {
+          content: JSON.stringify({
+            title: cleanGoal.slice(0, 72),
+            objective: cleanGoal.slice(0, 140),
+            rationale: weakPrimary
+              ? `[MOCK MODE · 0 CREDITS] Sequences weak concept "${weakPrimary}" first alongside unlearned fundamentals so difficult concepts get extra practice${hasDocRef ? ' (grounded in attached syllabus excerpts)' : ''}.`
+              : `[MOCK MODE · 0 CREDITS] Ordered from ${profile?.level || 'beginner'} foundations into hands-on practice, diagnostic quizzes, and revision checkpoints.`,
+            focusAreas: weakList.length > 0 ? weakList : [profile?.subject || 'Core Fundamentals', 'Applied Practice'],
+            milestones,
+          }),
+        },
+      },
+    ],
+  };
+}

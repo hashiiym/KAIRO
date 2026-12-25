@@ -7,6 +7,11 @@ import {
   inspectPdfFile,
 } from './pdfClient.js';
 import { computeEvidenceBasedProgress } from './skillCoachAnalytics.js';
+import {
+  buildConfirmedLearningPlanPayload,
+  scheduleLearningPlanMilestones,
+} from './learningPlanScheduler.js';
+import { createLearningPlanAtomically } from './taskSeries.js';
 
 const CLASSROOM_STORAGE_KEY = 'retrocal_classroom_v1';
 const CHAT_CACHE_PREFIX = 'kairo_shared_chat_v1_';
@@ -288,7 +293,11 @@ export function useSharedKairoChat({
   classroomItems = [],
   syllabusItems = [],
   tasks = [],
+  googleEvents = [],
+  taskSeries = [],
+  onTaskSeriesChange = null,
   onClassroomImported = null,
+  onOpenPlanInTaskDesk = null,
 } = {}) {
   const ownerKey = authUserId || 'anon';
   const [mode, setMode] = useState('coach'); // 'coach' (Sarvam 105B) | 'general' (Gemini/Groq)
@@ -336,6 +345,7 @@ export function useSharedKairoChat({
   const docCancelRef = useRef(false);
   const docAbortRef = useRef(null);
   const executedActionIdsRef = useRef(new Set());
+  const generateLearningPlanRef = useRef(null);
   const prevOwnerRef = useRef(ownerKey);
 
   // Isolate chat state cleanly when account logs in/out or switches
@@ -503,6 +513,41 @@ export function useSharedKairoChat({
     async (rawText, { simulateState = '' } = {}) => {
       const prompt = String(rawText || '').trim();
       if (!prompt || inFlightRef.current) return;
+
+      // Natural-language multi-day learning plan routing (Skill Coach mode -> structured editable plan preview)
+      if (
+        mode === 'coach' &&
+        !simulateState &&
+        /\b(learning plan|study plan|revision plan|create a .* plan|teach me .* in \d+\s+days|prepare for my .* exam|schedule .* every evening|improve .* weak topics)\b/i.test(
+          prompt
+        ) &&
+        typeof generateLearningPlanRef.current === 'function'
+      ) {
+        const lower = prompt.toLowerCase();
+        const planConfig = {};
+        if (/\bevening\b/.test(lower)) planConfig.preferredTime = '19:00';
+        else if (/\bmorning\b/.test(lower)) planConfig.preferredTime = '08:00';
+        if (/\b(one|1)\s*hour\b/.test(lower)) planConfig.dailyMinutes = 60;
+        else {
+          const minMatch = lower.match(/\b(\d{2,3})\s*min/);
+          if (minMatch) planConfig.dailyMinutes = Math.max(15, Math.min(240, Number(minMatch[1])));
+        }
+        const dayMatch = lower.match(/\b(seven|7|\d{1,2})[- ]day/);
+        const inDaysMatch = lower.match(/\bin\s+(\d{1,2})\s+days\b/);
+        const spanDays = inDaysMatch
+          ? Number(inDaysMatch[1])
+          : dayMatch
+            ? dayMatch[1] === 'seven'
+              ? 7
+              : Number(dayMatch[1])
+            : 0;
+        if (spanDays >= 2 && spanDays <= 90) {
+          planConfig.targetDate = new Date(Date.now() + spanDays * 86400_000)
+            .toISOString()
+            .split('T')[0];
+        }
+        return await generateLearningPlanRef.current({ goalPrompt: prompt, planConfig });
+      }
 
       inFlightRef.current = true;
       setIsLoading(true);
@@ -1554,6 +1599,349 @@ export function useSharedKairoChat({
     [learningProfile.timezone, learningProfile.subject, sarvamStatus.mode]
   );
 
+  // ── Phase 5 Personalized Learning Plan Generation & Local Preview Editing ─
+  const generateLearningPlan = useCallback(
+    async ({
+      goalPrompt = '',
+      planConfig = {},
+      replaceMessageId = null,
+    } = {}) => {
+      if (inFlightRef.current) return { ok: false, error: 'Request already in progress.' };
+      const cleanGoal = String(
+        goalPrompt || learningProfile.objective || learningProfile.subject || ''
+      ).trim();
+      if (!cleanGoal) {
+        return { ok: false, error: 'Describe what you want to learn or revise first.' };
+      }
+
+      inFlightRef.current = true;
+      setIsLoading(true);
+      setKaiState('thinking');
+      setError('');
+
+      const reqId = `planreq_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const todayIso = new Date().toLocaleDateString('en-CA', {
+        timeZone: learningProfile.timezone || 'Asia/Kolkata',
+      });
+      const defaultStart = new Date(Date.now() + 86400_000).toLocaleDateString('en-CA', {
+        timeZone: learningProfile.timezone || 'Asia/Kolkata',
+      });
+      const mergedConfig = {
+        startDate: defaultStart,
+        preferredTime: '19:00',
+        dailyMinutes: learningProfile.dailyMinutes || 45,
+        includeWeekends: true,
+        priority: 'MEDIUM',
+        reminder: '15m',
+        ...planConfig,
+      };
+
+      if (!replaceMessageId) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `msg-user-plan-${Date.now()}`,
+            role: 'user',
+            text: `Plan my learning: ${cleanGoal}`,
+            time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          },
+        ]);
+      }
+
+      try {
+        const ctx = buildCompactLearningContext({
+          activeDeskTab,
+          selectedDate: selectedDate || todayIso,
+          tasks,
+          classroomItems,
+          learningProfile,
+          activeDocument,
+          queryText: cleanGoal,
+        });
+
+        // Summarize verified Phase 4 evidence without sending noisy logs or full DB dumps
+        const weakList = (coachAnalytics.weakConcepts || []).map((w) => w.concept);
+        const analyticsLines = [
+          coachAnalytics.overall.totalTopics > 0
+            ? `Curriculum mastery: ${coachAnalytics.overall.learnedCount}/${coachAnalytics.overall.totalTopics} learned (${coachAnalytics.overall.learnedPct}%), ${coachAnalytics.overall.revisedCount} revised.`
+            : 'Curriculum mastery: no imported topics yet.',
+          coachAnalytics.overall.attemptCount > 0
+            ? `Verified quiz average: ${coachAnalytics.overall.avgQuizScorePct}% across ${coachAnalytics.overall.attemptCount} attempt(s).`
+            : 'No quiz history recorded yet.',
+          weakList.length > 0 ? `Weak concepts flagged: ${weakList.join(', ')}.` : '',
+        ].filter(Boolean);
+
+        // Pass bounded known topics so AI references stay grounded to real DB rows only
+        const knownTopics = [
+          ...(classroomItems || []).slice(0, 25).map((r) => ({
+            sourceTable: 'classroom',
+            id: r.id,
+            subject: r.subject,
+            module_name: r.module_name,
+            topic: r.topic,
+          })),
+          ...(syllabusItems || []).slice(0, 15).map((r) => ({
+            sourceTable: 'syllabus',
+            id: r.id,
+            subject: r.subject,
+            module_name: r.module_name,
+            topic: r.topic,
+          })),
+        ];
+
+        const token = await getAuthToken();
+        const res = await fetch('/api/skill-coach', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify({
+            intent: 'generate_learning_plan',
+            requestId: reqId,
+            goalPrompt: cleanGoal,
+            planConfig: mergedConfig,
+            weakConcepts: weakList,
+            analyticsSummary: analyticsLines.join(' '),
+            contextData: ctx.compressedContext,
+            knownTopics,
+            learningProfile,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data.error || `Learning plan generation failed (${res.status})`);
+        }
+        if (data.budgetSnapshot) {
+          setSarvamStatus((prev) => ({
+            ...prev,
+            mode: data.mode || prev.mode,
+            model: data.model || prev.model,
+            budget: data.budgetSnapshot,
+          }));
+        }
+
+        const scheduleState = scheduleLearningPlanMilestones({
+          plan: data.plan,
+          planConfig: mergedConfig,
+          existingTasks: tasks,
+          classroomItems,
+          syllabusItems,
+          googleEvents,
+          todayStr: todayIso,
+        });
+
+        const previewObj = {
+          previewId: `planprev_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          actionId: `planact_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+          status: 'pending',
+          goalPrompt: cleanGoal,
+          plan: data.plan,
+          scheduleState,
+          providerMode: data.mode || 'mock',
+          confirmedSeriesId: null,
+        };
+
+        if (replaceMessageId) {
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === replaceMessageId ? { ...m, learningPlanPreview: previewObj } : m
+            )
+          );
+        } else {
+          setMessages((prev) => [
+            ...prev,
+            {
+              id: `msg-plan-${Date.now()}`,
+              role: 'assistant',
+              usedProvider: 'sarvam',
+              model: data.model || 'sarvam-105b',
+              providerMode: data.mode || 'mock',
+              text: `I structured **${data.plan.title}** (${scheduleState.sessions.length} study sessions). Review or tweak dates below, then click **Confirm & Schedule** when ready.`,
+              learningPlanPreview: previewObj,
+              time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            },
+          ]);
+        }
+
+        setKaiState('responding');
+        setTimeout(
+          () => setKaiState((curr) => (curr === 'responding' ? 'idle' : curr)),
+          1200
+        );
+        sound.playClick?.();
+        return { ok: true, preview: previewObj };
+      } catch (err) {
+        const msg = err?.message || 'Unable to generate learning plan.';
+        setError(msg);
+        setKaiState('error');
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `msg-err-${Date.now()}`,
+            role: 'error',
+            text: msg,
+            time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          },
+        ]);
+        return { ok: false, error: msg };
+      } finally {
+        inFlightRef.current = false;
+        setIsLoading(false);
+      }
+    },
+    [
+      learningProfile,
+      activeDeskTab,
+      selectedDate,
+      tasks,
+      classroomItems,
+      syllabusItems,
+      googleEvents,
+      activeDocument,
+      coachAnalytics,
+    ]
+  );
+
+  // Purely local UI updates for dates/times/milestones (ZERO Sarvam calls)
+  const updateLearningPlanPreviewLocal = useCallback((messageId, updater) => {
+    setMessages((prev) =>
+      prev.map((m) => {
+        if (m.id !== messageId || !m.learningPlanPreview) return m;
+        const nextPreview =
+          typeof updater === 'function'
+            ? updater(m.learningPlanPreview)
+            : { ...m.learningPlanPreview, ...updater };
+        return { ...m, learningPlanPreview: nextPreview };
+      })
+    );
+  }, []);
+
+  const cancelLearningPlanPreview = useCallback((messageId) => {
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === messageId && m.learningPlanPreview
+          ? {
+              ...m,
+              learningPlanPreview: { ...m.learningPlanPreview, status: 'cancelled' },
+            }
+          : m
+      )
+    );
+    sound.playClick?.();
+  }, []);
+
+  const confirmLearningPlanPreview = useCallback(
+    async (messageId) => {
+      const targetMsg = messages.find((m) => m.id === messageId);
+      const preview = targetMsg?.learningPlanPreview;
+      if (!preview) return { ok: false, error: 'Learning plan preview not found.' };
+      if (
+        preview.status === 'confirmed' ||
+        executedActionIdsRef.current.has(preview.actionId)
+      ) {
+        return { ok: false, error: 'This learning plan has already been scheduled.' };
+      }
+
+      const { seriesInput, taskRows } = buildConfirmedLearningPlanPayload({
+        plan: preview.plan,
+        scheduleState: preview.scheduleState,
+        actionId: preview.actionId,
+        timezone: learningProfile.timezone || 'Asia/Kolkata',
+      });
+
+      if (taskRows.length === 0) {
+        return { ok: false, error: 'Select at least one milestone to schedule.' };
+      }
+
+      executedActionIdsRef.current.add(preview.actionId);
+
+      try {
+        // Record server-side idempotency when using client-orchestrated fallback & signed in
+        if (supabase) {
+          const {
+            data: { session },
+          } = await supabase.auth.getSession();
+          if (session?.access_token) {
+            const idempRes = await fetch('/api/skill-coach', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${session.access_token}`,
+              },
+              body: JSON.stringify({
+                intent: 'record_action',
+                actionId: preview.actionId,
+                actionType: 'create_learning_plan',
+                targetId: seriesInput.id,
+              }),
+            }).catch(() => null);
+            if (idempRes && idempRes.status === 409) {
+              throw new Error('This learning plan was already scheduled previously.');
+            }
+          }
+        }
+
+        const result = await createLearningPlanAtomically({
+          actionId: preview.actionId,
+          seriesInput,
+          taskRows,
+        });
+
+        onTaskSeriesChange?.((prev) => {
+          const filtered = (prev || []).filter((s) => s.id !== result.series.id);
+          return [result.series, ...filtered];
+        });
+
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === messageId && m.learningPlanPreview
+              ? {
+                  ...m,
+                  learningPlanPreview: {
+                    ...m.learningPlanPreview,
+                    status: 'confirmed',
+                    confirmedSeriesId: result.series.id,
+                  },
+                }
+              : m
+          )
+        );
+        setConfirmedActions((prev) => [
+          ...prev.slice(-11),
+          {
+            actionId: preview.actionId,
+            actionType: 'create_learning_plan',
+            topic: result.series.name,
+            date: result.series.start_date,
+          },
+        ]);
+        setKaiState('success');
+        setTimeout(
+          () => setKaiState((curr) => (curr === 'success' ? 'idle' : curr)),
+          1400
+        );
+        sound.playComplete?.();
+        return { ok: true, series: result.series, tasks: result.tasks };
+      } catch (err) {
+        executedActionIdsRef.current.delete(preview.actionId);
+        return { ok: false, error: err?.message || 'Unable to schedule learning plan.' };
+      }
+    },
+    [messages, learningProfile.timezone, onTaskSeriesChange]
+  );
+
+  const openPlanFromCoach = useCallback(
+    (seriesId) => {
+      onOpenPlanInTaskDesk?.(seriesId);
+    },
+    [onOpenPlanInTaskDesk]
+  );
+
+  useEffect(() => {
+    generateLearningPlanRef.current = generateLearningPlan;
+  }, [generateLearningPlan]);
+
   const compactStats = buildCompactLearningContext({
     activeDeskTab,
     selectedDate,
@@ -1582,6 +1970,16 @@ export function useSharedKairoChat({
     generatePracticeQuiz,
     submitQuizAttempt,
     proposeRevisionTaskForConcept,
+    generateLearningPlan,
+    updateLearningPlanPreviewLocal,
+    confirmLearningPlanPreview,
+    cancelLearningPlanPreview,
+    openPlanFromCoach,
+    tasks,
+    classroomItems,
+    syllabusItems,
+    googleEvents,
+    taskSeries,
     messages,
     confirmedActions,
     attachedPdf,

@@ -2,21 +2,26 @@ import crypto from 'node:crypto';
 import { getServiceSupabase, extractBearerToken } from './echo/_shared.js';
 import { getSharedBudgetManager } from './sarvam/_budget.js';
 import {
+  generateMockLearningPlanCompletion,
   generateMockQuizCompletion,
   generateMockQuizEvaluationFeedback,
   generateMockSarvamCompletion,
 } from './sarvam/_mock.js';
 import {
   DEFAULT_SARVAM_MODEL,
+  buildLearningPlanRequest,
   buildQuizEvaluationFeedbackRequest,
   buildQuizGenerationRequest,
   buildSarvamChatRequest,
   buildSkillCoachSystemPrompt,
   callSarvamChat,
+  computeQuizAnswerKeyHmac,
   normalizeConversationTurns,
+  normalizeGeneratedLearningPlan,
   normalizeGeneratedQuiz,
   normalizeLearningProfile,
   normalizeSarvamApiResult,
+  verifyQuizAnswerKeyHmac,
 } from './sarvam/_provider.js';
 import { scoreDeterministicQuiz } from '../src/utils/skillCoachAnalytics.js';
 
@@ -129,7 +134,13 @@ export default async function handler(req, res, deps = {}) {
   // Optional idempotent action recording endpoint (`intent: 'record_action'`)
   if (body.intent === 'record_action') {
     const actionId = String(body.actionId || '').trim().slice(0, 128);
-    const actionType = body.actionType === 'schedule_topic' ? 'schedule_topic' : 'create_task';
+    const allowedActionTypes = new Set([
+      'create_task',
+      'schedule_topic',
+      'create_learning_plan',
+      'reschedule_learning_plan',
+    ]);
+    const actionType = allowedActionTypes.has(body.actionType) ? body.actionType : 'create_task';
     const targetId = String(body.targetId || '').trim().slice(0, 128);
     if (!actionId) {
       return res.status(400).json({ error: 'Missing actionId for idempotency check.' });
@@ -222,6 +233,10 @@ export default async function handler(req, res, deps = {}) {
         fallbackSubject: profile.subject || 'General',
         fallbackTopic: body.topic || profile.objective || 'Practice Check',
       });
+      quiz.integrityToken = computeQuizAnswerKeyHmac(
+        quiz,
+        env.SARVAM_QUIZ_SECRET || env.SARVAM_API_KEY
+      );
 
       const settled = await budgetManager.finalize({
         requestId,
@@ -268,6 +283,17 @@ export default async function handler(req, res, deps = {}) {
     const answers = body.answers || {};
     if (!quiz || !Array.isArray(quiz.questions) || quiz.questions.length === 0) {
       return res.status(400).json({ error: 'Missing quiz questions to evaluate.' });
+    }
+
+    const sigCheck = verifyQuizAnswerKeyHmac(
+      quiz,
+      env.SARVAM_QUIZ_SECRET || env.SARVAM_API_KEY
+    );
+    if ((sigCheck.hasToken && !sigCheck.valid) || (!isMockMode && !sigCheck.valid)) {
+      return res.status(403).json({
+        requestId,
+        error: 'Quiz answer key integrity check failed. Regenerate the quiz cleanly.',
+      });
     }
 
     const det = scoreDeterministicQuiz(quiz, answers);
@@ -343,11 +369,19 @@ export default async function handler(req, res, deps = {}) {
       subject: quiz.subject || profile.subject || 'General',
       topic: quiz.topic || quiz.title || 'Practice Check',
       mode: isMockMode ? 'mock' : 'live',
+      integrityVerified: Boolean(sigCheck.valid),
       scorePct: det.scorePct,
       correctCount: det.correctCount,
       totalQuestions: det.totalQuestions,
       weakConcepts: det.weakConcepts,
       questionResults: det.questionResults,
+      deterministicScoring: {
+        correctCount: det.correctCount,
+        totalQuestions: det.totalQuestions,
+        scorePct: det.scorePct,
+        weakConcepts: det.weakConcepts,
+      },
+      aiEvaluationFeedback: coachingFeedback,
       feedback: coachingFeedback,
       createdAt: new Date().toISOString(),
     };
@@ -384,6 +418,103 @@ export default async function handler(req, res, deps = {}) {
       },
       budgetSnapshot: settledCredits.snapshot,
     });
+  }
+
+  // Phase 5: Structured Personalized Learning Plan Generation (1 bounded AI call; dates scheduled locally)
+  if (body.intent === 'generate_learning_plan') {
+    const profile = normalizeLearningProfile(body.learningProfile || {});
+    const goalPrompt = String(body.goalPrompt || profile.objective || '').trim().slice(0, 280);
+    if (!goalPrompt) {
+      return res.status(400).json({ error: 'Specify what you want to learn or revise to generate a plan.' });
+    }
+
+    const model = env.SARVAM_CHAT_MODEL || DEFAULT_SARVAM_MODEL;
+    const planReq = buildLearningPlanRequest({
+      profile,
+      goalPrompt,
+      planConfig: body.planConfig || {},
+      analyticsSummary: body.analyticsSummary || '',
+      contextData: body.contextData || '',
+      model,
+    });
+
+    const estIn = Math.ceil(JSON.stringify(planReq.messages).length / 3.5);
+    const reservation = await budgetManager.reserve({
+      requestId,
+      userId: effectiveUserId,
+      product: 'chat',
+      model: planReq.model,
+      mode: isMockMode ? 'mock' : 'live',
+      estimatedInputTokens: estIn,
+      estimatedOutputTokens: planReq.max_tokens,
+    });
+
+    if (!reservation.allowed) {
+      return res.status(reservation.status || 402).json({
+        requestId,
+        error: reservation.message,
+        budgetSnapshot: reservation.snapshot,
+      });
+    }
+
+    try {
+      const completion = isMockMode
+        ? generateMockLearningPlanCompletion({
+            profile,
+            goalPrompt,
+            planConfig: body.planConfig || {},
+            weakConcepts: body.weakConcepts || [],
+            contextData: body.contextData || '',
+          })
+        : await (deps.callSarvamFn || callSarvamChat)({
+            apiKey: env.SARVAM_API_KEY,
+            payload: planReq,
+          });
+
+      const knownTopics = Array.isArray(body.knownTopics) ? body.knownTopics.slice(0, 60) : [];
+      const plan = normalizeGeneratedLearningPlan(completion, {
+        fallbackSubject: profile.subject || 'General',
+        fallbackObjective: goalPrompt,
+        knownTopics,
+        weakConcepts: body.weakConcepts || [],
+      });
+
+      const settled = await budgetManager.finalize({
+        requestId,
+        status: 'completed',
+        inputTokens: plan.usage.inputTokens,
+        outputTokens: plan.usage.outputTokens,
+        usedPersistentDb: reservation.usedPersistentDb,
+      });
+
+      return res.status(200).json({
+        requestId,
+        status: 'ok',
+        provider: 'sarvam',
+        model: planReq.model,
+        mode: isMockMode ? 'mock' : 'live',
+        plan,
+        usage: {
+          ...plan.usage,
+          confirmedCredits: settled.confirmedCredits,
+          confirmedInr: settled.confirmedInr,
+        },
+        budgetSnapshot: settled.snapshot,
+      });
+    } catch (planErr) {
+      await budgetManager.finalize({
+        requestId,
+        status: 'failed',
+        errorCode: String(planErr?.status || 'plan_failed'),
+        usedPersistentDb: reservation.usedPersistentDb,
+      });
+      return res.status(planErr?.status || 502).json({
+        requestId,
+        provider: 'sarvam',
+        error: planErr?.message || 'Unable to generate learning plan cleanly.',
+        budgetSnapshot: budgetManager.getSnapshot(),
+      });
+    }
   }
 
   // 2. Validate conversation messages & size limits

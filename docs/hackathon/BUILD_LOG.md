@@ -50,13 +50,26 @@ KAIRO is an existing learning and productivity workstation expanded here for the
   - Deterministic, zero-AI-call `[ Progress ]` dashboard inside Skill Coach (`computeEvidenceBasedProgress`) summarizing real Classroom/Syllabus mastery (`LRN`/`REV`), quiz average, flagged weak concepts, and priority revision recommendations across desktop & `390px` mobile viewports
   - Editable voice transcript confirmation card inside `ChatDesk.jsx` (zero automatic Sarvam 105B submission until explicitly confirmed via **Send to KAI**; supports **Copy**, **Re-record**, **Cancel**)
   - Exposed local-only `kaiState` (`idle`, `recording`, `listening`, `transcribing`, `thinking`, `responding`, `success`, `error`) ready for Phase 6 floating `KAI-01` expressions without API calls
+- **Phase 5 — Personalized Learning Plans & Actionable Study Scheduling (Verified in Mock Mode):**
+  - Single bounded Sarvam 105B learning-plan structuring (`intent: 'generate_learning_plan'` returning ordered milestones across `Learn`, `Practise`, `Quiz`, `Revise`, `Project`, `Assessment` grounded to verified weak concepts and known Classroom/Syllabus items without inventing IDs)
+  - Deterministic local calendar intelligence & scheduler (`src/utils/learningPlanScheduler.js`): assigns dates/times respecting daily minutes, weekends, deadlines, and detects conflicts against pending tasks, `[C]` Classroom dates, `[S]` Syllabus dates, and `[G]` Google Calendar events with zero AI calls on edits/reordering/pace adjustments
+  - Native editable `LearningPlanPreviewCard.jsx` + `Plan My Learning` quick strip & natural-language routing in `ChatDesk.jsx` (explicit `Confirm & Schedule`, `Cancel` with zero writes, and connected post-confirm buttons `Open Task Plan`, `Explain Next`, `Quiz Milestone 1`, `Classroom`, `Review Progress`)
+  - Unified integration with existing `task_series` + `tasks` (`createLearningPlanAtomically` + adaptive revision presets in `TaskPlansView.jsx`: prioritize weak concepts, reduce to 30m/day, shift unfinished +7d while preserving completed history and preventing duplicate derived study tasks)
+  - Additive hardening & transactional migration (`supabase/migrations/20261225_sarvam_phase5_plans.sql`): `phase_5_limit=100` (cumulative `600` protecting `400`-credit reserve), `tasks.series_id`/`source_note_id` same-owner triggers, transactional `create_sarvam_learning_plan` RPC, HMAC answer-key signing (`evaluate_quiz` 403 on tamper), and revoked direct client `skill_quiz_attempts` inserts
+  - Fixed a status polling re-render loop in `ChatDesk.jsx` where inline `onClose` caused repeated `GET /api/skill-coach` calls while open
 
 ---
 
 ## 2. Database Status & Migrations
 
 - **Baseline Migration Verified (`20261223_smart_plans_notes_echo.sql`):** Verified live on Supabase (`tasks` extended columns, `task_series`, `notes`, `echo_devices`, `echo_device_credentials`, `echo_ingestions`, `syllabus`, `classroom`, `habits` reachable).
-- **Phase 1–4 Additive Migrations (`20261225_sarvam_skill_coach.sql`, `20261225_sarvam_phase2_doc_ai.sql`, `20261225_sarvam_phase3_stt.sql`, `20261225_sarvam_phase4_coach.sql`):** Non-destructive schemas for `sarvam_usage_ledger`, `sarvam_budget_state` (`phase_4_limit=100`, cumulative `500` protecting `400`-credit final reserve), `ai_action_executions`, `sarvam_document_jobs`, `doc_import_batches`, `skill_learning_profiles`, `skill_quiz_attempts`, and atomic PL/pgSQL `reserve_sarvam_credits` / `finalize_sarvam_credits` RPCs (pending manual review before applying to production Supabase).
+- **Pending Hackathon Migrations Execution Order (Review before applying to production Supabase):**
+  1. `20261223_smart_plans_notes_echo.sql` (verified baseline: `tasks`, `task_series`, `notes`, Echo tables)
+  2. `20261225_sarvam_skill_coach.sql` (`sarvam_usage_ledger`, `sarvam_budget_state`, `ai_action_executions`, atomic credit RPCs)
+  3. `20261225_sarvam_phase2_doc_ai.sql` (`sarvam_document_jobs`, `doc_import_batches`)
+  4. `20261225_sarvam_phase3_stt.sql` (`phase_3_limit`, STT budget accounting)
+  5. `20261225_sarvam_phase4_coach.sql` (`phase_4_limit`, `skill_learning_profiles`, `skill_quiz_attempts`)
+  6. `20261225_sarvam_phase5_plans.sql` (`phase_5_limit=100`, cumulative `600` protecting `400` reserve, `tasks` ownership triggers for `series_id` & `source_note_id`, atomic `create_sarvam_learning_plan` RPC, `skill_quiz_attempts` direct-insert lock & `integrity_verified`)
 - **Retention & Privacy Disclosure:** Sarvam Document AI retains job request/response payloads for a standard 8-day compliance window (configurable in Sarvam Dashboard); KAIRO stores only extracted text, organized curriculum JSON, fingerprint hashes, and job metadata per authenticated user (`DELETE /api/doc-ai/jobs?jobId=...` removes stored text immediately), never retaining permanent raw PDFs.
 
 ---
@@ -104,3 +117,6 @@ KAIRO is an existing learning and productivity workstation expanded here for the
 | Phase 4 Quiz, Analytics & Weak-Concept Tests (`tests/sarvamPhase4.test.mjs`) | Passed (5/5) | Verified deterministic MCQ/short-answer scoring, evidence-based mastery & weakness analytics, strict JSON quiz normalization, 0-credit EN/ML/Manglish mock quizzes, 401 auth & 402 budget reserve (`36/36` suite total pass) |
 | Phase 4 Local Browser E2E Verification (`cdp_verify_sarvam_phase4.mjs`) | Passed | Verified `Quiz Me`, deliberate 2/3 (`67%`) submission, `WEAK CONCEPTS` highlight, `+ Propose Revision Task` -> `Confirm`, `Progress (1 weak)` evidence dashboard, `390px` mobile zero overflow (`0` runtime errors, `0` failed HTTP requests) |
 | Phase 4 Live Sarvam 105B Quiz Generation Test | Pending User Approval | Awaits user approval (`~1–2` credits on `sarvam-105b`, `0` live Sarvam credits consumed so far) |
+| Phase 5 Learning Plan Unit & Security Tests (`tests/sarvamPhase5.test.mjs`) | Passed (5/5) | Verified weekend exclusion, multi-source calendar conflict detection (`tasks`, `[C]`, `[S]`, `[G]`), deadline feasibility, atomic task-series mapping without duplicate study tasks, adaptive weak-concept rescheduling preserving completed history, Quiz HMAC tamper 403 rejection, 0-credit mock mode, 401 auth & 402 budget reserve (`41/41` suite total pass) |
+| Phase 5 Local Browser E2E Verification (`cdp_verify_sarvam_phase5.mjs`) | Passed | Verified `Plan My Learning`, deadline warning, local title/pace edits with `0` API calls, natural-language plan `Cancel` (no DB writes), `Confirm & Schedule` -> `Open Task Plan` -> `SEQUENTIAL PLAN` + Calendar sync, `Prioritize weak concepts first` reschedule, `390px` mobile zero overflow (`0` runtime errors, `0` failed requests) |
+| Phase 5 Live Sarvam 105B Learning Plan Test | Pending User Approval | Awaits user approval (~1–3 credits; total minimal live test across Phases 1–5 estimated ~6–12 credits out of 600 spendable budget; `0` live Sarvam credits consumed so far) |

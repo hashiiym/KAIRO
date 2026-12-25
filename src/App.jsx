@@ -166,6 +166,7 @@ export default function App() {
   const [isApiGuideModalOpen, setIsApiGuideModalOpen] = useState(false);
   const [isHelpModalOpen, setIsHelpModalOpen] = useState(false);
   const [currentAlert, setCurrentAlert] = useState(null);
+  const [focusedPlanTarget, setFocusedPlanTarget] = useState(null);
 
   // Pomodoro & Power Nap state (kept mounted across tabs)
   const [isPomodoroOpen, setIsPomodoroOpen] = useState(false);
@@ -232,8 +233,17 @@ export default function App() {
     classroomItems,
     syllabusItems,
     tasks,
+    googleEvents,
+    taskSeries,
+    onTaskSeriesChange: setTaskSeries,
     onClassroomImported: (nextRows) => {
       handleClassroomChange(nextRows);
+    },
+    onOpenPlanInTaskDesk: (seriesId) => {
+      setIsChatOpen(false);
+      setActiveDeskTab('workspace');
+      setMobileWorkspacePane('tasks');
+      setFocusedPlanTarget({ seriesId, nonce: Date.now() });
     },
   });
 
@@ -1098,6 +1108,17 @@ export default function App() {
                     onNewTask={handleOpenNewTask}
                     selectedDate={selectedDate}
                     onSelectDate={setSelectedDate}
+                    focusedPlanTarget={focusedPlanTarget}
+                    weakConcepts={sharedChat.coachAnalytics?.weakConcepts || []}
+                    onAskKaiAboutPlan={({ plan, nextMilestone }) => {
+                      sharedChat.switchMode('coach');
+                      setIsChatOpen(true);
+                      if (nextMilestone?.title) {
+                        sharedChat.sendMessage(
+                          `From my learning plan "${plan?.name || ''}", explain the next milestone: "${nextMilestone.title}" cleanly with one practical example.`
+                        );
+                      }
+                    }}
                   />
                 </RetroWindow>
               </div>
@@ -1191,6 +1212,17 @@ export default function App() {
               onNewTask={handleOpenNewTask}
               selectedDate={selectedDate}
               onSelectDate={setSelectedDate}
+              focusedPlanTarget={focusedPlanTarget}
+              weakConcepts={sharedChat.coachAnalytics?.weakConcepts || []}
+              onAskKaiAboutPlan={({ plan, nextMilestone }) => {
+                sharedChat.switchMode('coach');
+                setIsChatOpen(true);
+                if (nextMilestone?.title) {
+                  sharedChat.sendMessage(
+                    `From my learning plan "${plan?.name || ''}", explain the next milestone: "${nextMilestone.title}" cleanly with one practical example.`
+                  );
+                }
+              }}
             />
           </RetroWindow>
         )}
