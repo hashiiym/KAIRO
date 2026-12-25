@@ -147,7 +147,7 @@ export default function KaiFloatingCompanion({
     if (hideToolbarTimerRef.current) clearTimeout(hideToolbarTimerRef.current);
     hideToolbarTimerRef.current = setTimeout(() => {
       setIsHovered(false);
-    }, 320);
+    }, 140);
   }, []);
 
   const cancelToolbarHide = useCallback(() => {
@@ -549,7 +549,7 @@ export default function KaiFloatingCompanion({
         )
       : 80;
 
-  const toolbarVisible = (isHovered || isFocusInside || isCompactOpen) && !isDragging;
+  const toolbarVisible = (isHovered || isFocusInside) && !isDragging && !isCompactOpen;
   const toolbarBelow = pos.y < 126;
   const toolbarAlignClass =
     pos.x < 96
@@ -580,15 +580,18 @@ export default function KaiFloatingCompanion({
               : `transform ${personality.transitionDurationSec}s cubic-bezier(0.22, 1, 0.36, 1)`,
         }}
         onMouseEnter={cancelToolbarHide}
-        onMouseLeave={scheduleToolbarHide}
-        onFocusCapture={() => {
-          cancelToolbarHide();
-          setIsFocusInside(true);
+        onMouseLeave={() => {
+          setIsFocusInside(false);
+          scheduleToolbarHide();
+        }}
+        onFocusCapture={(e) => {
+          if (e.target?.matches?.(':focus-visible')) {
+            setIsFocusInside(true);
+          }
         }}
         onBlurCapture={(e) => {
           if (!e.currentTarget.contains(e.relatedTarget)) {
             setIsFocusInside(false);
-            scheduleToolbarHide();
           }
         }}
         className={`fixed top-0 left-0 z-30 select-none touch-none ${
@@ -599,8 +602,6 @@ export default function KaiFloatingCompanion({
         {toolbarVisible && (
           <div
             data-testid="kai-hover-toolbar"
-            onMouseEnter={cancelToolbarHide}
-            onMouseLeave={scheduleToolbarHide}
             className={`hidden md:flex absolute ${toolbarAlignClass} ${
               toolbarBelow ? 'top-full pt-1.5' : 'bottom-full pb-1.5'
             } z-40`}
