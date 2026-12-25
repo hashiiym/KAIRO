@@ -20,9 +20,13 @@ import {
   Mic,
   Square,
   Copy,
+  BarChart2,
+  CheckCircle2,
+  HelpCircle,
 } from 'lucide-react';
 import KairoLogo from './components/ui/KairoLogo';
 import DocExtractionPreviewModal from './components/DocExtractionPreviewModal';
+import ProgressBar from './components/ui/ProgressBar';
 import { formatBytesCompact, CLIENT_MAX_PDF_PAGES } from './utils/pdfClient';
 
 function renderInlineTokens(text, keyPrefix = 'inl') {
@@ -418,6 +422,209 @@ function ActionProposalCard({ proposal, onConfirm, onCancel }) {
   );
 }
 
+function InteractiveQuizCard({
+  quiz,
+  evaluation,
+  messageId,
+  onSubmitQuiz,
+  onPracticeConcept,
+  onProposeRevision,
+}) {
+  const [answers, setAnswers] = useState({});
+  const [submitting, setSubmitting] = useState(false);
+  const [err, setErr] = useState('');
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (submitting || evaluation) return;
+    setSubmitting(true);
+    setErr('');
+    const res = await onSubmitQuiz({ messageId, quiz, answers });
+    setSubmitting(false);
+    if (!res?.ok) {
+      setErr(res?.error || 'Could not evaluate quiz.');
+    }
+  };
+
+  const resultMap = new Map(
+    (evaluation?.questionResults || []).map((r) => [r.id, r])
+  );
+
+  return (
+    <form
+      onSubmit={handleSubmit}
+      className="mt-2.5 border border-[#4B607F] bg-[#1B1B1B] rounded-[3px] p-3 font-mono text-xs space-y-3"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#3A3A3A] pb-2">
+        <div className="flex items-center gap-1.5 font-bold text-[#F3701E]">
+          <HelpCircle className="w-3.5 h-3.5 shrink-0" />
+          <span>{quiz.title || 'PRACTICE QUIZ'}</span>
+        </div>
+        <div className="flex items-center gap-1.5 text-[10px]">
+          {quiz.sourcePage && (
+            <span className="px-1.5 py-0.5 border border-[#4B607F] rounded-[2px] text-[#C7B8AA]">
+              Page {quiz.sourcePage}
+            </span>
+          )}
+          {evaluation ? (
+            <span
+              className={`px-2 py-0.5 rounded-[2px] font-bold ${
+                evaluation.scorePct >= 70
+                  ? 'bg-emerald-600 text-white'
+                  : 'bg-[#F3701E] text-[#1B1B1B]'
+              }`}
+            >
+              SCORE: {evaluation.correctCount}/{evaluation.totalQuestions} ({evaluation.scorePct}%)
+            </span>
+          ) : (
+            <span className="px-1.5 py-0.5 bg-[#4B607F] text-white rounded-[2px]">
+              {quiz.questions.length} Qs
+            </span>
+          )}
+        </div>
+      </div>
+
+      <div className="space-y-3">
+        {quiz.questions.map((q, idx) => {
+          const qr = resultMap.get(q.id);
+          return (
+            <div
+              key={q.id}
+              className={`p-2.5 border rounded-[2px] space-y-2 ${
+                qr
+                  ? qr.isCorrect
+                    ? 'border-emerald-600/60 bg-[#1B2621]'
+                    : 'border-[#F3701E]/80 bg-[#2A1E1B]'
+                  : 'border-[#3A3A3A] bg-[#22252B]'
+              }`}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <p className="font-sans text-xs sm:text-[13px] font-medium text-[#F7F0E8]">
+                  {idx + 1}. {q.prompt}
+                </p>
+                <span className="text-[9px] px-1.5 py-0.5 border border-[#3A3A3A] rounded-[2px] text-[#A39A90] shrink-0">
+                  {q.conceptTag}
+                </span>
+              </div>
+
+              {q.type === 'mcq' ? (
+                <div className="space-y-1">
+                  {q.options.map((opt, oi) => {
+                    const selected = Number(answers[q.id]) === oi;
+                    const isRightOpt = evaluation && Number(q.correctIndex) === oi;
+                    return (
+                      <label
+                        key={oi}
+                        className={`flex items-center gap-2 px-2 py-1.5 rounded-[2px] border text-[11px] cursor-pointer ${
+                          evaluation
+                            ? isRightOpt
+                              ? 'border-emerald-500 bg-emerald-950/50 text-emerald-200'
+                              : selected
+                                ? 'border-[#F97066] bg-red-950/40 text-red-200'
+                                : 'border-[#3A3A3A] text-[#C7B8AA]'
+                            : selected
+                              ? 'border-[#F3701E] bg-[#4B607F]/30 text-white'
+                              : 'border-[#3A3A3A] bg-[#1B1B1B] text-[#E8D8C9] hover:border-[#4B607F]'
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name={`${messageId}-${q.id}`}
+                          disabled={Boolean(evaluation)}
+                          checked={selected}
+                          onChange={() =>
+                            setAnswers((prev) => ({ ...prev, [q.id]: oi }))
+                          }
+                          className="shrink-0"
+                        />
+                        <span className="font-sans break-words">{opt}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              ) : (
+                <textarea
+                  rows={2}
+                  disabled={Boolean(evaluation)}
+                  value={answers[q.id] || ''}
+                  onChange={(e) =>
+                    setAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))
+                  }
+                  placeholder="Type your concise answer…"
+                  aria-label={`Answer for question ${idx + 1}`}
+                  className="w-full p-2 bg-[#1B1B1B] border border-[#4B607F] rounded-[2px] font-sans text-xs text-[#F7F0E8] outline-none disabled:opacity-75"
+                />
+              )}
+
+              {qr && q.explanation && (
+                <div className="text-[11px] font-sans text-[#E8D8C9] pt-1 border-t border-[#3A3A3A]">
+                  <strong className={qr.isCorrect ? 'text-emerald-400' : 'text-[#F3701E]'}>
+                    {qr.isCorrect ? 'Correct:' : 'Review:'}{' '}
+                  </strong>
+                  {q.explanation}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      {err && <div className="text-[11px] text-[#F97066]">{err}</div>}
+
+      {!evaluation ? (
+        <div className="flex justify-end">
+          <button
+            type="submit"
+            disabled={submitting}
+            className="min-h-[34px] md:min-h-0 px-3 py-1 border border-[#1B1B1B] bg-[#F3701E] text-[#1B1B1B] font-bold rounded-[2px] text-[11px] cursor-pointer disabled:opacity-50"
+          >
+            {submitting ? 'Evaluating…' : 'Submit Quiz'}
+          </button>
+        </div>
+      ) : (
+        <div className="space-y-2 border-t border-[#3A3A3A] pt-2">
+          <p className="font-sans text-xs text-[#E8D8C9] leading-relaxed">
+            {evaluation.feedback}
+          </p>
+          {Array.isArray(evaluation.weakConcepts) && evaluation.weakConcepts.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[10px] text-[#F3701E] font-bold">WEAK CONCEPTS:</span>
+              {evaluation.weakConcepts.map((wc) => (
+                <span
+                  key={wc}
+                  className="px-1.5 py-0.5 border border-[#F3701E] text-[#F7F0E8] rounded-[2px] text-[10px]"
+                >
+                  {wc}
+                </span>
+              ))}
+              <button
+                type="button"
+                onClick={() => onPracticeConcept?.(evaluation.weakConcepts[0])}
+                className="px-2 py-0.5 bg-[#4B607F] text-white rounded-[2px] text-[10px] cursor-pointer"
+              >
+                Practice Weak Topic
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  onProposeRevision?.({
+                    subject: quiz.subject,
+                    topic: evaluation.weakConcepts[0],
+                    reason: `Scored ${evaluation.scorePct}% on ${quiz.topic}`,
+                  })
+                }
+                className="px-2 py-0.5 bg-[#F3701E] text-[#1B1B1B] font-bold rounded-[2px] text-[10px] cursor-pointer"
+              >
+                + Propose Revision Task
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+    </form>
+  );
+}
+
 export default function ChatDesk({ isOpen, onClose, chatState = null, onOpenClassroomSubject = null }) {
   // Fallback standalone shared hook when mounted directly without App chatState prop
   const fallbackStore = useSharedKairoChat();
@@ -449,6 +656,10 @@ export default function ChatDesk({ isOpen, onClose, chatState = null, onOpenClas
     updateVoiceTranscript,
     clearVoiceTranscript,
     confirmAndSendVoiceTranscript,
+    coachAnalytics,
+    generatePracticeQuiz,
+    submitQuizAttempt,
+    proposeRevisionTaskForConcept,
     isLoading,
     lastFailedPrompt,
     sarvamStatus,
@@ -462,6 +673,7 @@ export default function ChatDesk({ isOpen, onClose, chatState = null, onOpenClas
 
   const [inputText, setInputText] = useState('');
   const [showPrefs, setShowPrefs] = useState(false);
+  const [coachTab, setCoachTab] = useState('chat'); // 'chat' | 'progress'
   const [isDraggingPdf, setIsDraggingPdf] = useState(false);
   const [copiedVoice, setCopiedVoice] = useState(false);
 
@@ -733,24 +945,49 @@ export default function ChatDesk({ isOpen, onClose, chatState = null, onOpenClas
 
           <div className="flex items-center gap-2">
             {mode === 'coach' && (
-              <button
-                type="button"
-                onClick={() => {
-                  sound.playClick();
-                  setShowPrefs((v) => !v);
-                }}
-                className="px-2 py-0.5 border border-[#4B607F] rounded-[2px] text-[10px] text-[#F7F0E8] hover:bg-[#4B607F] flex items-center gap-1 cursor-pointer"
-              >
-                <span>
-                  {learningProfile.subject || 'Set Skill'} ·{' '}
-                  {String(learningProfile.language || 'en').toUpperCase()}
-                </span>
-                {showPrefs ? (
-                  <ChevronUp className="w-3 h-3" />
-                ) : (
-                  <ChevronDown className="w-3 h-3" />
-                )}
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    sound.playClick();
+                    setCoachTab((t) => (t === 'progress' ? 'chat' : 'progress'));
+                  }}
+                  className={`px-2 py-0.5 border rounded-[2px] text-[10px] flex items-center gap-1 cursor-pointer ${
+                    coachTab === 'progress'
+                      ? 'border-[#F3701E] bg-[#F3701E] text-[#1B1B1B] font-bold'
+                      : 'border-[#4B607F] text-[#F7F0E8] hover:bg-[#4B607F]'
+                  }`}
+                >
+                  <BarChart2 className="w-3 h-3" />
+                  <span>
+                    {coachTab === 'progress'
+                      ? 'Back to Chat'
+                      : `Progress${
+                          coachAnalytics?.weakConcepts?.length
+                            ? ` (${coachAnalytics.weakConcepts.length} weak)`
+                            : ''
+                        }`}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    sound.playClick();
+                    setShowPrefs((v) => !v);
+                  }}
+                  className="px-2 py-0.5 border border-[#4B607F] rounded-[2px] text-[10px] text-[#F7F0E8] hover:bg-[#4B607F] flex items-center gap-1 cursor-pointer"
+                >
+                  <span>
+                    {learningProfile.subject || 'Set Skill'} ·{' '}
+                    {String(learningProfile.language || 'en').toUpperCase()}
+                  </span>
+                  {showPrefs ? (
+                    <ChevronUp className="w-3 h-3" />
+                  ) : (
+                    <ChevronDown className="w-3 h-3" />
+                  )}
+                </button>
+              </>
             )}
             <span className="text-[10px]">
               KAI:{String(kaiState || 'idle').toUpperCase()} · {compactStats.tasks}t · {compactStats.subjects}s
@@ -823,7 +1060,164 @@ export default function ChatDesk({ isOpen, onClose, chatState = null, onOpenClas
           </div>
         )}
 
-        {/* Terminal Message Feed */}
+        {/* Terminal Message Feed OR Phase 4 Evidence-Based Mastery & Weakness View */}
+        {mode === 'coach' && coachTab === 'progress' ? (
+          <div className="flex-1 bg-[#1B1B1B] p-3.5 sm:p-5 overflow-y-auto space-y-4 font-mono text-xs text-[#F7F0E8]">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#3A3A3A] pb-2">
+              <div>
+                <div className="font-pixel text-xs font-bold text-[#F3701E]">
+                  EVIDENCE-BASED SKILL PROGRESS &amp; WEAKNESSES
+                </div>
+                <div className="text-[10px] text-[#A39A90]">
+                  Calculated deterministically from quiz attempts &amp; Classroom/Syllabus completion
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isLoading}
+                onClick={() => {
+                  setCoachTab('chat');
+                  generatePracticeQuiz({});
+                }}
+                className="px-2.5 py-1 border border-[#1B1B1B] bg-[#F3701E] text-[#1B1B1B] font-bold rounded-[2px] text-[11px] cursor-pointer"
+              >
+                + Take Diagnostic Quiz
+              </button>
+            </div>
+
+            {/* Summary KPIs */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div className="border border-[#4B607F] bg-[#282828] p-2.5 rounded-[2px]">
+                <div className="text-[10px] text-[#A39A90]">LEARNED</div>
+                <div className="font-pixel text-base font-bold mt-1">
+                  {coachAnalytics?.overall?.learnedPct ?? 0}%
+                </div>
+                <div className="text-[10px] text-[#C7B8AA]">
+                  {coachAnalytics?.overall?.learnedCount ?? 0}/{coachAnalytics?.overall?.totalTopics ?? 0} topics
+                </div>
+              </div>
+              <div className="border border-[#4B607F] bg-[#282828] p-2.5 rounded-[2px]">
+                <div className="text-[10px] text-[#A39A90]">REVISED</div>
+                <div className="font-pixel text-base font-bold mt-1">
+                  {coachAnalytics?.overall?.revisedPct ?? 0}%
+                </div>
+                <div className="text-[10px] text-[#C7B8AA]">
+                  {coachAnalytics?.overall?.revisedCount ?? 0}/{coachAnalytics?.overall?.totalTopics ?? 0} topics
+                </div>
+              </div>
+              <div className="border border-[#4B607F] bg-[#282828] p-2.5 rounded-[2px]">
+                <div className="text-[10px] text-[#A39A90]">QUIZ AVG</div>
+                <div className="font-pixel text-base font-bold text-[#F3701E] mt-1">
+                  {coachAnalytics?.overall?.avgQuizScorePct !== null &&
+                  coachAnalytics?.overall?.avgQuizScorePct !== undefined
+                    ? `${coachAnalytics.overall.avgQuizScorePct}%`
+                    : 'N/A'}
+                </div>
+                <div className="text-[10px] text-[#C7B8AA]">
+                  {coachAnalytics?.overall?.attemptCount ?? 0} attempt(s)
+                </div>
+              </div>
+              <div className="border border-[#4B607F] bg-[#282828] p-2.5 rounded-[2px]">
+                <div className="text-[10px] text-[#A39A90]">WEAK FLAGS</div>
+                <div className="font-pixel text-base font-bold mt-1">
+                  {coachAnalytics?.weakConcepts?.length ?? 0}
+                </div>
+                <div className="text-[10px] text-[#C7B8AA]">Evidence-backed</div>
+              </div>
+            </div>
+
+            {/* Subject Mastery Breakdown */}
+            {(coachAnalytics?.subjectMastery || []).length > 0 && (
+              <div className="border border-[#3A3A3A] bg-[#282828] p-3 rounded-[3px] space-y-2.5">
+                <div className="font-bold text-[11px] text-[#E8D8C9]">SUBJECT MASTERY</div>
+                {coachAnalytics.subjectMastery.slice(0, 6).map((s) => (
+                  <div key={s.subject} className="space-y-1">
+                    <div className="flex justify-between text-[11px]">
+                      <span className="truncate font-semibold">{s.subject}</span>
+                      <span className="text-[#C7B8AA]">
+                        LRN {s.learnedCount}/{s.totalTopics} ({s.learnedPct}%) · REV {s.revisedCount}/{s.totalTopics}
+                      </span>
+                    </div>
+                    <ProgressBar value={s.learnedPct} tone="primary" height="h-1.5" />
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Weak Concepts & Revision Recommendations */}
+            <div className="border border-[#3A3A3A] bg-[#282828] p-3 rounded-[3px] space-y-2.5">
+              <div className="font-bold text-[11px] text-[#F3701E]">
+                WEAK CONCEPTS &amp; REVISION RECOMMENDATIONS
+              </div>
+              {(coachAnalytics?.recommendations || []).length === 0 ? (
+                <p className="text-[11px] text-[#C7B8AA]">
+                  No weaknesses flagged yet. Take a practice quiz or schedule Classroom topics so KAI can track accuracy &amp; revision gaps!
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {coachAnalytics.recommendations.map((rec) => (
+                    <div
+                      key={rec.id}
+                      className="border border-[#4B607F] bg-[#1B1B1B] p-2.5 rounded-[2px] flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span
+                            className={`px-1 py-0.5 rounded-[2px] text-[9px] font-bold ${
+                              rec.severity === 'high'
+                                ? 'bg-[#F3701E] text-[#1B1B1B]'
+                                : 'bg-[#4B607F] text-white'
+                            }`}
+                          >
+                            {rec.severity.toUpperCase()}
+                          </span>
+                          <span className="font-semibold text-[#F7F0E8] truncate">
+                            {rec.topic}
+                          </span>
+                        </div>
+                        <div className="text-[10px] text-[#C7B8AA]">
+                          {rec.subject} · {rec.reason}
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCoachTab('chat');
+                            sendMessage(`Explain "${rec.topic}" clearly with a practical example.`);
+                          }}
+                          className="px-2 py-1 border border-[#4B607F] bg-[#282828] hover:bg-[#4B607F] text-[10px] rounded-[2px] cursor-pointer"
+                        >
+                          Explain
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCoachTab('chat');
+                            generatePracticeQuiz({ topic: rec.topic });
+                          }}
+                          className="px-2 py-1 border border-[#4B607F] bg-[#282828] hover:bg-[#4B607F] text-[10px] rounded-[2px] cursor-pointer"
+                        >
+                          Quiz
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCoachTab('chat');
+                            proposeRevisionTaskForConcept(rec);
+                          }}
+                          className="px-2 py-1 border border-[#1B1B1B] bg-[#F3701E] text-[#1B1B1B] font-bold text-[10px] rounded-[2px] cursor-pointer"
+                        >
+                          + Revise Task
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        ) : (
         <div className="flex-1 bg-[#1B1B1B] p-3.5 sm:p-5 overflow-y-auto space-y-3.5 select-text">
           {messages.map((msg) => {
             const engineBadge = formatEngineBadge(msg);
@@ -911,6 +1305,17 @@ export default function ChatDesk({ isOpen, onClose, chatState = null, onOpenClas
                   </div>
                   <SafeMarkdown text={msg.text} />
 
+                  {msg.quiz && (
+                    <InteractiveQuizCard
+                      quiz={msg.quiz}
+                      evaluation={msg.quizEvaluation}
+                      messageId={msg.id}
+                      onSubmitQuiz={submitQuizAttempt}
+                      onPracticeConcept={(wc) => generatePracticeQuiz({ topic: wc })}
+                      onProposeRevision={(rec) => proposeRevisionTaskForConcept(rec)}
+                    />
+                  )}
+
                   {Array.isArray(msg.proposals) &&
                     msg.proposals.map((prop) => (
                       <ActionProposalCard
@@ -940,6 +1345,7 @@ export default function ChatDesk({ isOpen, onClose, chatState = null, onOpenClas
 
           <div ref={messagesEndRef} />
         </div>
+        )}
 
         {/* Coach Action Helpers (Skill Coach mode only — keeps composer clean in general mode) */}
         {mode === 'coach' && (
@@ -956,6 +1362,7 @@ export default function ChatDesk({ isOpen, onClose, chatState = null, onOpenClas
                   disabled={isLoading}
                   onClick={() => {
                     sound.playClick();
+                    setCoachTab('chat');
                     sendMessage(btn.prompt);
                   }}
                   className="px-2 py-0.5 border border-[#4B607F] bg-[#282828] hover:bg-[#4B607F] text-[#E8D8C9] rounded-[2px] cursor-pointer disabled:opacity-40"
@@ -963,6 +1370,18 @@ export default function ChatDesk({ isOpen, onClose, chatState = null, onOpenClas
                   {btn.label}
                 </button>
               ))}
+              <button
+                type="button"
+                disabled={isLoading}
+                onClick={() => {
+                  sound.playClick();
+                  setCoachTab('chat');
+                  generatePracticeQuiz({});
+                }}
+                className="px-2 py-0.5 border border-[#F3701E] bg-[#282828] hover:bg-[#F3701E] hover:text-[#1B1B1B] text-[#F3701E] font-bold rounded-[2px] cursor-pointer disabled:opacity-40"
+              >
+                Quiz Me
+              </button>
             </div>
             <div className="flex items-center gap-1 text-[10px]">
               {[

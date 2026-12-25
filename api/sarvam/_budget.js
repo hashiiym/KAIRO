@@ -13,6 +13,7 @@ export const SARVAM_BUDGET_DEFAULTS = {
   PHASE_1_LIMIT: Number(process.env.SARVAM_PHASE_BUDGET_CREDITS) || 100,
   PHASE_2_LIMIT: Number(process.env.SARVAM_PHASE2_BUDGET_CREDITS) || 150,
   PHASE_3_LIMIT: Number(process.env.SARVAM_PHASE3_BUDGET_CREDITS) || 150,
+  PHASE_4_LIMIT: Number(process.env.SARVAM_PHASE4_BUDGET_CREDITS) || 100,
   DAILY_USER_LIMIT: Number(process.env.SARVAM_USER_DAILY_CREDITS) || 40,
   USER_RPM_LIMIT: Number(process.env.SARVAM_USER_RPM_LIMIT) || 10,
 };
@@ -76,7 +77,8 @@ export function createBudgetManager({ adminClient = null, env = process.env } = 
     const phase1Limit = Number(env.SARVAM_PHASE_BUDGET_CREDITS) || SARVAM_BUDGET_DEFAULTS.PHASE_1_LIMIT;
     const phase2Limit = Number(env.SARVAM_PHASE2_BUDGET_CREDITS) || SARVAM_BUDGET_DEFAULTS.PHASE_2_LIMIT;
     const phase3Limit = Number(env.SARVAM_PHASE3_BUDGET_CREDITS) || SARVAM_BUDGET_DEFAULTS.PHASE_3_LIMIT;
-    const phaseLimit = phase1Limit + phase2Limit + phase3Limit;
+    const phase4Limit = Number(env.SARVAM_PHASE4_BUDGET_CREDITS) || SARVAM_BUDGET_DEFAULTS.PHASE_4_LIMIT;
+    const phaseLimit = phase1Limit + phase2Limit + phase3Limit + phase4Limit;
     const dailyUserLimit =
       Number(env.SARVAM_USER_DAILY_CREDITS) || SARVAM_BUDGET_DEFAULTS.DAILY_USER_LIMIT;
     const rpmLimit = Number(env.SARVAM_USER_RPM_LIMIT) || SARVAM_USER_RPM_LIMIT_FALLBACK;
@@ -89,6 +91,7 @@ export function createBudgetManager({ adminClient = null, env = process.env } = 
       phase1Limit,
       phase2Limit,
       phase3Limit,
+      phase4Limit,
       dailyUserLimit,
       rpmLimit,
       killSwitch,

@@ -193,3 +193,108 @@ export function generateMockSarvamCompletion({
     ],
   };
 }
+
+export function generateMockQuizCompletion({
+  profile = {},
+  topic = '',
+  weakConcepts = [],
+  contextData = '',
+} = {}) {
+  const lang = String(profile?.language || 'en').toLowerCase();
+  const subject = profile?.subject || 'Embedded Systems & C';
+  const focusTopic = topic || weakConcepts[0] || 'Bitwise Operations & Memory Addressing';
+  const pageMatch = String(contextData || '').match(/Page (\d+)/i);
+  const sourcePage = pageMatch ? Number(pageMatch[1]) : null;
+
+  const isMl = lang === 'ml';
+  const isMix = lang === 'manglish';
+
+  const questions = [
+    {
+      id: 'mq_1',
+      type: 'mcq',
+      conceptTag: focusTopic,
+      prompt: isMl
+        ? `${focusTopic}-ൽ existing bits മാറ്റാതെ bit 3 മാത്രം SET ചെയ്യാൻ ഏത് C operator ഉപയോഗിക്കുന്നു?`
+        : isMix
+          ? `${focusTopic}-ൽ other bits clear aakkathe oru single bit set cheyyaan ethu operator aanu safe?`
+          : `In ${focusTopic}, which bitwise expression safely sets bit 3 of PORTB without altering other bits?`,
+      options: [
+        'PORTB |= (1 << 3);',
+        'PORTB &= (1 << 3);',
+        'PORTB = (1 << 3);',
+        'PORTB ^= 0x00;',
+      ],
+      correctIndex: 0,
+      explanation: isMl
+        ? 'OR operator (`|=`) bit 3 മാത്രം 1 ആക്കുകയും ബാക്കി bits അതേപടി നിലനിർത്തുകയും ചെയ്യുന്നു.'
+        : 'Bitwise OR (`|=`) sets only bit 3 to 1 while leaving all other register bits intact.',
+    },
+    {
+      id: 'mq_2',
+      type: 'mcq',
+      conceptTag: 'Interrupt Latency & ISR Safety',
+      prompt: isMl
+        ? 'ഒരു Interrupt Service Routine (ISR)-നും main loop-നും ഇടയിൽ share ചെയ്യുന്ന variable-ന് ഏത് keyword നിർബന്ധമാണ്?'
+        : 'Which C qualifier prevents the compiler from caching a shared ISR flag in a CPU register?',
+      options: ['static', 'volatile', 'register', 'extern'],
+      correctIndex: 1,
+      explanation:
+        '`volatile` informs the compiler that the variable may change asynchronously inside hardware or an ISR.',
+    },
+    {
+      id: 'mq_3',
+      type: 'short_answer',
+      conceptTag: 'Practical Debugging',
+      prompt: isMl
+        ? 'ഒരു pointer-ഉം ordinary variable-ഉം തമ്മിലുള്ള പ്രധാന വ്യത്യാസം ഒരു വാക്യത്തിൽ എഴുതൂ.'
+        : 'In one short sentence, explain why forgetting `&` or passing a value instead of an address fails to swap two variables in C.',
+      expectedKeywords: ['address', 'copy', 'pointer', 'memory', 'value'],
+      sampleAnswer:
+        'Passing by value copies the data instead of its memory address, so changes inside the function do not update the caller variable.',
+      explanation:
+        'A function needs the memory address (pointer) to modify the caller variable directly rather than a local copy.',
+    },
+  ];
+
+  return {
+    id: `mock-quiz-${Date.now()}`,
+    usage: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
+    choices: [
+      {
+        message: {
+          content: JSON.stringify({
+            title: `${focusTopic} Practice Check`,
+            subject,
+            topic: focusTopic,
+            sourcePage,
+            questions,
+          }),
+        },
+      },
+    ],
+  };
+}
+
+export function generateMockQuizEvaluationFeedback({
+  deterministicResult,
+  profile = {},
+} = {}) {
+  const lang = String(profile?.language || 'en').toLowerCase();
+  const pct = deterministicResult?.scorePct ?? 0;
+  const weak = deterministicResult?.weakConcepts || [];
+
+  if (lang === 'ml') {
+    return weak.length > 0
+      ? `[MOCK MODE · 0 CREDITS] നല്ല ശ്രമം! സ്കോർ: ${pct}%. **${weak.join(', ')}** എന്നീ ആശയങ്ങളിൽ അല്പം കൂടി ശ്രദ്ധിക്കാം. താഴെയുള്ള Revision button വഴി ഒരു study session plan ചെയ്യൂ.`
+      : `[MOCK MODE · 0 CREDITS] മികച്ച പ്രകടനം (${pct}%)! അടിസ്ഥാന ആശയങ്ങൾ വ്യക്തമായി മനസ്സിലാക്കിയിട്ടുണ്ട്.`;
+  }
+  if (lang === 'manglish') {
+    return weak.length > 0
+      ? `[MOCK MODE · 0 CREDITS] Nalla attempt! Score: ${pct}%. **${weak.join(', ')}** kooduthal revise cheythal strong aavum—next oru quick revision task confirm cheyyaam.`
+      : `[MOCK MODE · 0 CREDITS] Super performance (${pct}%)! Concepts ellam solid aanu.`;
+  }
+  return weak.length > 0
+    ? `[MOCK MODE · 0 CREDITS] Solid effort (${pct}%). You handled the core concepts well, and **${weak.join(', ')}** stood out for quick review. Review the explanations below or schedule a targeted revision task!`
+    : `[MOCK MODE · 0 CREDITS] Excellent work (${pct}%)! All tested concepts look solid—consider marking the topic Revised in Classroom.`;
+}

@@ -230,6 +230,7 @@ export default function App() {
     activeDeskTab,
     selectedDate,
     classroomItems,
+    syllabusItems,
     tasks,
     onClassroomImported: (nextRows) => {
       handleClassroomChange(nextRows);

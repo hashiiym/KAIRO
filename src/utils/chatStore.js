@@ -6,6 +6,7 @@ import {
   extractPdfPageRange,
   inspectPdfFile,
 } from './pdfClient.js';
+import { computeEvidenceBasedProgress } from './skillCoachAnalytics.js';
 
 const CLASSROOM_STORAGE_KEY = 'retrocal_classroom_v1';
 const CHAT_CACHE_PREFIX = 'kairo_shared_chat_v1_';
@@ -269,6 +270,7 @@ function writeAccountChatCache(ownerId, state) {
         mode: state.mode,
         learningProfile: state.learningProfile,
         confirmedActions: (state.confirmedActions || []).slice(-12),
+        quizAttempts: (state.quizAttempts || []).slice(0, 20),
         messages: safeMessages,
       })
     );
@@ -284,6 +286,7 @@ export function useSharedKairoChat({
   activeDeskTab = 'workspace',
   selectedDate = '',
   classroomItems = [],
+  syllabusItems = [],
   tasks = [],
   onClassroomImported = null,
 } = {}) {
@@ -293,6 +296,7 @@ export function useSharedKairoChat({
   const [learningProfile, setLearningProfile] = useState(() => getDefaultLearningProfile());
   const [messages, setMessages] = useState(() => createInitialMessages('coach'));
   const [confirmedActions, setConfirmedActions] = useState([]);
+  const [quizAttempts, setQuizAttempts] = useState([]);
   const [attachedPdf, setAttachedPdf] = useState(null); // { filename, fileSize, pageCount, startPage, endPage, needsPageSelection, file }
   const [activeDocument, setActiveDocument] = useState(null); // { jobId, filename, pageCount, pageTexts, importedSubject }
   const [docJobState, setDocJobState] = useState({
@@ -343,12 +347,14 @@ export function useSharedKairoChat({
       setMessages(cached.messages);
       const nextConfirmed = Array.isArray(cached.confirmedActions) ? cached.confirmedActions : [];
       setConfirmedActions(nextConfirmed);
+      setQuizAttempts(Array.isArray(cached.quizAttempts) ? cached.quizAttempts : []);
       executedActionIdsRef.current = new Set(nextConfirmed.map((a) => a.actionId).filter(Boolean));
     } else if (prevOwnerRef.current !== ownerKey) {
       setMode('coach');
       setLearningProfile(getDefaultLearningProfile());
       setMessages(createInitialMessages('coach'));
       setConfirmedActions([]);
+      setQuizAttempts([]);
       setAttachedPdf(null);
       setActiveDocument(null);
       setDocJobState({
@@ -379,15 +385,71 @@ export function useSharedKairoChat({
     prevOwnerRef.current = ownerKey;
   }, [ownerKey]);
 
+  // Hydrate persisted learning profile & quiz attempts from Supabase when signed in
+  useEffect(() => {
+    if (!supabase || !authUserId || authUserId === 'anon') return;
+    let active = true;
+    (async () => {
+      try {
+        const [{ data: prof }, { data: attempts }] = await Promise.all([
+          supabase
+            .from('skill_learning_profiles')
+            .select('*')
+            .eq('user_id', authUserId)
+            .maybeSingle(),
+          supabase
+            .from('skill_quiz_attempts')
+            .select('*')
+            .eq('user_id', authUserId)
+            .order('created_at', { ascending: false })
+            .limit(20),
+        ]);
+        if (!active) return;
+        if (prof) {
+          setLearningProfile((prev) => ({
+            ...prev,
+            subject: prof.subject || prev.subject,
+            level: prof.level || prev.level,
+            objective: prof.objective || prev.objective,
+            language: prof.language || prev.language,
+            dailyMinutes: prof.daily_minutes || prev.dailyMinutes,
+            timezone: prof.timezone || prev.timezone,
+          }));
+        }
+        if (Array.isArray(attempts) && attempts.length > 0) {
+          setQuizAttempts(
+            attempts.map((a) => ({
+              id: a.id,
+              subject: a.subject,
+              topic: a.topic,
+              mode: a.mode,
+              scorePct: a.score_pct,
+              correctCount: a.correct_count,
+              totalQuestions: a.total_questions,
+              weakConcepts: a.weak_concepts || [],
+              questionResults: a.question_results || [],
+              feedback: a.feedback || '',
+              createdAt: a.created_at,
+            }))
+          );
+        }
+      } catch {}
+    })();
+    return () => {
+      active = false;
+    };
+  }, [authUserId]);
+
   // Persist account-scoped conversation snapshot
   useEffect(() => {
     writeAccountChatCache(ownerKey, {
       mode,
       learningProfile,
       confirmedActions,
+      quizAttempts,
       messages,
     });
-  }, [ownerKey, mode, learningProfile, confirmedActions, messages]);
+  }, [ownerKey, mode, learningProfile, confirmedActions, quizAttempts, messages]);
 
   const refreshSarvamStatus = useCallback(async () => {
     try {
@@ -399,8 +461,31 @@ export function useSharedKairoChat({
   }, []);
 
   const updateLearningProfile = useCallback((patch) => {
-    setLearningProfile((prev) => ({ ...prev, ...patch }));
-  }, []);
+    setLearningProfile((prev) => {
+      const next = { ...prev, ...patch };
+      if (supabase && authUserId && authUserId !== 'anon') {
+        supabase.auth
+          .getSession()
+          .then(({ data }) => {
+            const token = data?.session?.access_token;
+            if (!token) return;
+            fetch('/api/skill-coach', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify({
+                intent: 'save_profile',
+                learningProfile: next,
+              }),
+            }).catch(() => {});
+          })
+          .catch(() => {});
+      }
+      return next;
+    });
+  }, [authUserId]);
 
   const switchMode = useCallback((nextMode) => {
     const clean = nextMode === 'general' ? 'general' : 'coach';
@@ -1256,6 +1341,219 @@ export function useSharedKairoChat({
     [voiceState.transcript, clearVoiceTranscript, sendMessage]
   );
 
+  // ── Phase 4 Intelligent Quiz, Evaluation & Weakness Progress Actions ───────
+  const coachAnalytics = computeEvidenceBasedProgress({
+    classroomItems,
+    syllabusItems,
+    quizAttempts,
+    subjectFilter: learningProfile.subject,
+  });
+
+  const generatePracticeQuiz = useCallback(
+    async ({ topic = '', questionCount = 3 } = {}) => {
+      if (inFlightRef.current) return { ok: false, error: 'Request already in progress.' };
+      inFlightRef.current = true;
+      setIsLoading(true);
+      setKaiState('thinking');
+      setError('');
+
+      const reqId = `quizreq_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      const focusTopic =
+        topic ||
+        coachAnalytics.weakConcepts[0]?.concept ||
+        learningProfile.objective ||
+        learningProfile.subject ||
+        'Core Concepts';
+
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `msg-user-quiz-${Date.now()}`,
+          role: 'user',
+          text: `Generate a ${questionCount}-question practice quiz on "${focusTopic}"`,
+          time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        },
+      ]);
+
+      try {
+        const ctx = buildCompactLearningContext({
+          activeDeskTab,
+          selectedDate,
+          tasks,
+          classroomItems,
+          learningProfile,
+          activeDocument,
+          queryText: focusTopic,
+        });
+        const token = await getAuthToken();
+
+        const res = await fetch('/api/skill-coach', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify({
+            intent: 'generate_quiz',
+            requestId: reqId,
+            topic: focusTopic,
+            questionCount,
+            weakConcepts: coachAnalytics.weakConcepts.map((w) => w.concept),
+            contextData: ctx.compressedContext,
+            learningProfile,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data.error || `Quiz generation failed (${res.status})`);
+        }
+        if (data.budgetSnapshot) {
+          setSarvamStatus((prev) => ({
+            ...prev,
+            mode: data.mode || prev.mode,
+            model: data.model || prev.model,
+            budget: data.budgetSnapshot,
+          }));
+        }
+
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `msg-quiz-${Date.now()}`,
+            role: 'assistant',
+            text: `Ready when you are! Complete this diagnostic quiz on **${data.quiz.topic}** to track mastery & surface weak concepts.`,
+            usedProvider: 'sarvam',
+            model: data.model || 'sarvam-105b',
+            providerMode: data.mode || 'mock',
+            quiz: data.quiz,
+            quizEvaluation: null,
+            time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          },
+        ]);
+        setKaiState('responding');
+        setTimeout(() => setKaiState((curr) => (curr === 'responding' ? 'idle' : curr)), 1200);
+        sound.playClick?.();
+        return { ok: true, quiz: data.quiz };
+      } catch (err) {
+        const msg = err?.message || 'Unable to generate quiz.';
+        setError(msg);
+        setKaiState('error');
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `msg-err-${Date.now()}`,
+            role: 'error',
+            text: msg,
+            time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          },
+        ]);
+        return { ok: false, error: msg };
+      } finally {
+        inFlightRef.current = false;
+        setIsLoading(false);
+      }
+    },
+    [
+      coachAnalytics.weakConcepts,
+      learningProfile,
+      activeDeskTab,
+      selectedDate,
+      tasks,
+      classroomItems,
+      activeDocument,
+    ]
+  );
+
+  const submitQuizAttempt = useCallback(
+    async ({ messageId, quiz, answers }) => {
+      const reqId = `eval_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      setKaiState('thinking');
+      try {
+        const token = await getAuthToken();
+        const res = await fetch('/api/skill-coach', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
+          body: JSON.stringify({
+            intent: 'evaluate_quiz',
+            requestId: reqId,
+            quiz,
+            answers,
+            learningProfile,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data.error || `Quiz evaluation failed (${res.status})`);
+        }
+        if (data.budgetSnapshot) {
+          setSarvamStatus((prev) => ({ ...prev, budget: data.budgetSnapshot }));
+        }
+
+        const evalRec = data.evaluation;
+        setQuizAttempts((prev) => [evalRec, ...prev].slice(0, 20));
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === messageId ? { ...m, quizEvaluation: evalRec } : m
+          )
+        );
+        setKaiState(evalRec.scorePct >= 70 ? 'success' : 'responding');
+        setTimeout(() => setKaiState((curr) => (curr === 'success' || curr === 'responding' ? 'idle' : curr)), 1400);
+        sound.playComplete?.();
+        return { ok: true, evaluation: evalRec };
+      } catch (err) {
+        setKaiState('error');
+        return { ok: false, error: err?.message || 'Unable to grade quiz.' };
+      }
+    },
+    [learningProfile]
+  );
+
+  const proposeRevisionTaskForConcept = useCallback(
+    ({ subject = '', topic = '', reason = '' } = {}) => {
+      const cleanTopic = String(topic || 'Core Concept').trim();
+      const actionId = `act_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const tomorrowIso = new Date(Date.now() + 86400_000).toLocaleDateString('en-CA', {
+        timeZone: learningProfile.timezone || 'Asia/Kolkata',
+      });
+
+      const proposal = {
+        actionId,
+        actionType: 'create_task',
+        status: 'pending',
+        title: `Revise: ${cleanTopic}`,
+        subject: String(subject || learningProfile.subject || '').trim(),
+        topic: '',
+        date: tomorrowIso,
+        time: '19:00',
+        dateAmbiguous: false,
+        timeAmbiguous: false,
+        priority: 'HIGH',
+        tag: '#REVISION',
+        reminder: '15m',
+        notes: reason ? `Evidence: ${reason}` : 'Recommended revision session from KAI Skill Coach.',
+      };
+
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `msg-rev-prop-${Date.now()}`,
+          role: 'assistant',
+          usedProvider: 'sarvam',
+          model: 'sarvam-105b',
+          providerMode: sarvamStatus.mode || 'mock',
+          text: `I prepared a revision task for **${cleanTopic}**. Adjust the date/time or click **Confirm** to add it to Task Desk & Calendar.`,
+          proposals: [proposal],
+          time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        },
+      ]);
+      sound.playClick?.();
+    },
+    [learningProfile.timezone, learningProfile.subject, sarvamStatus.mode]
+  );
+
   const compactStats = buildCompactLearningContext({
     activeDeskTab,
     selectedDate,
@@ -1279,6 +1577,11 @@ export function useSharedKairoChat({
     updateVoiceTranscript,
     clearVoiceTranscript,
     confirmAndSendVoiceTranscript,
+    quizAttempts,
+    coachAnalytics,
+    generatePracticeQuiz,
+    submitQuizAttempt,
+    proposeRevisionTaskForConcept,
     messages,
     confirmedActions,
     attachedPdf,

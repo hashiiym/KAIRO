@@ -32,6 +32,7 @@ export default defineConfig(({ mode }) => {
     'SARVAM_DOC_MAX_BYTES',
     'SARVAM_DOC_MAX_PAGES',
     'SARVAM_PHASE3_BUDGET_CREDITS',
+    'SARVAM_PHASE4_BUDGET_CREDITS',
     'SARVAM_STT_MAX_BYTES',
     'SARVAM_STT_MAX_DURATION_SEC',
   ]) {
