@@ -12,13 +12,14 @@ import RetroAlertModal from './components/RetroAlertModal';
 import HelpModal from './components/HelpModal';
 import RetroPomodoro from './RetroPomodoro';
 import SyllabusDesk, { INITIAL_SYLLABUS } from './SyllabusDesk';
-import ChatDesk from './ChatDesk';
 import PowerNapOverlay from './PowerNapOverlay';
-import CourseDesk from './CourseDesk';
-import HabitDesk from './components/HabitDesk';
 import SpotifyMiniPlayer from './components/SpotifyMiniPlayer';
 import QuickNotesWindow from './components/QuickNotesWindow';
+import KaiFloatingCompanion from './components/kai/KaiFloatingCompanion';
 import { useSpotify } from './hooks/useSpotify';
+import { useSharedKairoChat } from './utils/chatStore';
+import { loadKaiPreferences, saveKaiPreferences } from './utils/kaiPreferences';
+import { emitKaiAchievement } from './utils/kaiBehavior';
 import RetroButton from './components/ui/RetroButton';
 import { storage, supabase } from './utils/storage';
 import { notifications } from './utils/notifications';
@@ -63,6 +64,10 @@ import {
 } from 'lucide-react';
 
 const NotesDesk = React.lazy(() => import('./components/NotesDesk'));
+const CourseDesk = React.lazy(() => import('./CourseDesk'));
+const HabitDesk = React.lazy(() => import('./components/HabitDesk'));
+const ChatDesk = React.lazy(() => import('./ChatDesk'));
+const KaiStudioModal = React.lazy(() => import('./components/kai/KaiStudioModal'));
 
 const WORKSPACE_VIEWS = [
   {
@@ -165,6 +170,7 @@ export default function App() {
   const [isApiGuideModalOpen, setIsApiGuideModalOpen] = useState(false);
   const [isHelpModalOpen, setIsHelpModalOpen] = useState(false);
   const [currentAlert, setCurrentAlert] = useState(null);
+  const [focusedPlanTarget, setFocusedPlanTarget] = useState(null);
 
   // Pomodoro & Power Nap state (kept mounted across tabs)
   const [isPomodoroOpen, setIsPomodoroOpen] = useState(false);
@@ -182,9 +188,24 @@ export default function App() {
   const [isMusicMinimized, setIsMusicMinimized] = useState(false);
   const [isQuickNotesOpen, setIsQuickNotesOpen] = useState(false);
   const [isQuickNotesMinimized, setIsQuickNotesMinimized] = useState(false);
+  const [isKaiStudioOpen, setIsKaiStudioOpen] = useState(false);
   const [selectedNoteId, setSelectedNoteId] = useState(null);
   const [supabaseUserId, setSupabaseUserId] = useState('anon');
   const [isSupabaseAuthReady, setIsSupabaseAuthReady] = useState(() => !supabase);
+  const [kaiPrefs, setKaiPrefs] = useState(() => loadKaiPreferences('anon'));
+
+  useEffect(() => {
+    setKaiPrefs(loadKaiPreferences(supabaseUserId));
+  }, [supabaseUserId]);
+
+  const updateKaiPrefs = (nextPrefsOrUpdater) => {
+    setKaiPrefs((prev) => {
+      const nextRaw =
+        typeof nextPrefsOrUpdater === 'function' ? nextPrefsOrUpdater(prev) : nextPrefsOrUpdater;
+      return saveKaiPreferences(supabaseUserId, nextRaw);
+    });
+  };
+  const isKaiVisible = Boolean(kaiPrefs.visible);
 
   // Shared Syllabus (`syllabus` table) & Classroom (`classroom` table) state
   const [syllabusItems, setSyllabusItems] = useState(() => {
@@ -222,6 +243,28 @@ export default function App() {
   currentStudyOwner.current = supabaseUserId;
 
   const isViewSelectorOpen = activeMenu === 'workspace-nav';
+
+  // Shared application-level chat store (consumed by ChatDesk in Phase 1 & KAI companion in Phase 6)
+  const sharedChat = useSharedKairoChat({
+    authUserId: supabaseUserId,
+    activeDeskTab,
+    selectedDate,
+    classroomItems,
+    syllabusItems,
+    tasks,
+    googleEvents,
+    taskSeries,
+    onTaskSeriesChange: setTaskSeries,
+    onClassroomImported: (nextRows) => {
+      handleClassroomChange(nextRows);
+    },
+    onOpenPlanInTaskDesk: (seriesId) => {
+      setIsChatOpen(false);
+      setActiveDeskTab('workspace');
+      setMobileWorkspacePane('tasks');
+      setFocusedPlanTarget({ seriesId, nonce: Date.now() });
+    },
+  });
 
   // Close workspace view selector on outside click, Escape, or arrow keys
   useEffect(() => {
@@ -513,6 +556,14 @@ export default function App() {
         window.alert('Not all study records were updated. ' + (failure?.reason?.message || 'Please retry.'));
         return false;
       }
+      if (completed) {
+        emitKaiAchievement({
+          type: 'celebrate',
+          reason: 'study_milestone',
+          dedupKey: `study:${task.id}`,
+          major: false,
+        });
+      }
       return true;
     } finally {
       keys.forEach(key => pendingStudyWrites.current.delete(key));
@@ -520,8 +571,24 @@ export default function App() {
   };
 
   const handleUpdateTask = async (id, updates) => {
+    const prevTask = tasks.find((t) => t.id === id);
     try {
-      return await storage.updateTask(id, updates);
+      const saved = await storage.updateTask(id, updates);
+      if (saved && updates?.completed === true && !prevTask?.completed) {
+        const seriesId = prevTask?.series_id || saved.series_id;
+        const siblings = seriesId ? tasks.filter((t) => t.series_id === seriesId) : [];
+        const planNowCompleted =
+          seriesId &&
+          siblings.length > 0 &&
+          siblings.every((t) => t.id === id || Boolean(t.completed));
+        emitKaiAchievement({
+          type: 'celebrate',
+          reason: planNowCompleted ? 'learning_plan_completed' : 'task_completed',
+          dedupKey: planNowCompleted ? `plan:${seriesId}` : `task:${id}`,
+          major: Boolean(planNowCompleted),
+        });
+      }
+      return saved;
     } catch (error) {
       window.alert(error.message || 'Unable to save task changes.');
       return false;
@@ -794,6 +861,9 @@ export default function App() {
           setIsQuickNotesMinimized(false);
         }}
         isQuickNotesOpen={isQuickNotesOpen}
+        onToggleKai={() => updateKaiPrefs((prev) => ({ ...prev, visible: !prev.visible }))}
+        isKaiVisible={isKaiVisible}
+        onOpenKaiStudio={() => setIsKaiStudioOpen(true)}
         theme={theme}
         onThemeChange={setTheme}
         density={density}
@@ -1084,6 +1154,17 @@ export default function App() {
                     onNewTask={handleOpenNewTask}
                     selectedDate={selectedDate}
                     onSelectDate={setSelectedDate}
+                    focusedPlanTarget={focusedPlanTarget}
+                    weakConcepts={sharedChat.coachAnalytics?.weakConcepts || []}
+                    onAskKaiAboutPlan={({ plan, nextMilestone }) => {
+                      sharedChat.switchMode('coach');
+                      setIsChatOpen(true);
+                      if (nextMilestone?.title) {
+                        sharedChat.sendMessage(
+                          `From my learning plan "${plan?.name || ''}", explain the next milestone: "${nextMilestone.title}" cleanly with one practical example.`
+                        );
+                      }
+                    }}
                   />
                 </RetroWindow>
               </div>
@@ -1177,6 +1258,17 @@ export default function App() {
               onNewTask={handleOpenNewTask}
               selectedDate={selectedDate}
               onSelectDate={setSelectedDate}
+              focusedPlanTarget={focusedPlanTarget}
+              weakConcepts={sharedChat.coachAnalytics?.weakConcepts || []}
+              onAskKaiAboutPlan={({ plan, nextMilestone }) => {
+                sharedChat.switchMode('coach');
+                setIsChatOpen(true);
+                if (nextMilestone?.title) {
+                  sharedChat.sendMessage(
+                    `From my learning plan "${plan?.name || ''}", explain the next milestone: "${nextMilestone.title}" cleanly with one practical example.`
+                  );
+                }
+              }}
             />
           </RetroWindow>
         )}
@@ -1219,13 +1311,31 @@ export default function App() {
         )}
 
         {activeDeskTab === 'classroom' && (
-          <CourseDesk
-            onClose={() => setActiveDeskTab('workspace')}
-            classroomItems={classroomItems}
-            onClassroomChange={handleClassroomChange}
-            moduleNotes={moduleNotes}
-            targetTopic={classroomTarget}
-          />
+          <React.Suspense
+            fallback={
+              <div className="p-8 text-center font-mono text-xs text-[var(--kairo-muted)] border-2 border-[var(--kairo-border-strong)] bg-[var(--kairo-surface)]">
+                Loading Classroom...
+              </div>
+            }
+          >
+            <CourseDesk
+              onClose={() => setActiveDeskTab('workspace')}
+              classroomItems={classroomItems}
+              onClassroomChange={handleClassroomChange}
+              moduleNotes={moduleNotes}
+              targetTopic={classroomTarget}
+              onAskKaiLecture={({ subject, moduleName, topic }) => {
+                sharedChat.switchMode('coach');
+                if (subject) {
+                  sharedChat.updateLearningProfile({ subject });
+                }
+                setIsChatOpen(true);
+                sharedChat.sendMessage(
+                  `Help me understand the Classroom lecture "${topic}" (${subject}${moduleName ? ` · ${moduleName}` : ''}) clearly with a short example.`
+                );
+              }}
+            />
+          </React.Suspense>
         )}
 
         {activeDeskTab === 'syllabus' && (
@@ -1240,10 +1350,18 @@ export default function App() {
         )}
 
         {activeDeskTab === 'habits' && (
-          <HabitDesk
-            onClose={() => setActiveDeskTab('workspace')}
-            authUserId={supabaseUserId}
-          />
+          <React.Suspense
+            fallback={
+              <div className="p-8 text-center font-mono text-xs text-[var(--kairo-muted)] border-2 border-[var(--kairo-border-strong)] bg-[var(--kairo-surface)]">
+                Loading Habit Desk...
+              </div>
+            }
+          >
+            <HabitDesk
+              onClose={() => setActiveDeskTab('workspace')}
+              authUserId={supabaseUserId}
+            />
+          </React.Suspense>
         )}
 
         {activeDeskTab === 'notes' && (
@@ -1340,16 +1458,61 @@ export default function App() {
         }}
       />
 
-      <ChatDesk
-        isOpen={isChatOpen}
-        onClose={() => setIsChatOpen(false)}
-        setTasks={setTasks}
-      />
+      {isChatOpen && (
+        <React.Suspense fallback={null}>
+          <ChatDesk
+            isOpen={isChatOpen}
+            onClose={() => setIsChatOpen(false)}
+            setTasks={setTasks}
+            chatState={sharedChat}
+            kaiPreferences={kaiPrefs}
+            onOpenClassroomSubject={(subj) => {
+              setClassroomTarget({ subject: subj, nonce: Date.now() });
+              setActiveDeskTab('classroom');
+            }}
+          />
+        </React.Suspense>
+      )}
 
       <PowerNapOverlay
         isOpen={isNapOpen}
         onClose={() => setIsNapOpen(false)}
         onStatusChange={setNapStatus}
+      />
+
+      {isKaiStudioOpen && (
+        <React.Suspense fallback={null}>
+          <KaiStudioModal
+            isOpen={isKaiStudioOpen}
+            onClose={() => setIsKaiStudioOpen(false)}
+            savedPreferences={kaiPrefs}
+            onApply={(next) => updateKaiPrefs(next)}
+          />
+        </React.Suspense>
+      )}
+
+      {/* Phase 6 & 7 Persistent Personalized Floating KAI-01 Companion (Shared chatStore) */}
+      <KaiFloatingCompanion
+        chatState={sharedChat}
+        authUserId={supabaseUserId}
+        preferences={kaiPrefs}
+        isVisible={isKaiVisible}
+        onHide={() => updateKaiPrefs((prev) => ({ ...prev, visible: false }))}
+        onOpenStudio={() => setIsKaiStudioOpen(true)}
+        onExpandFullChat={() => setIsChatOpen(true)}
+        isChatOpen={isChatOpen}
+        isPomodoroRunning={isPomodoroRunning}
+        isAnyModalOpen={
+          isTaskModalOpen ||
+          isAuthModalOpen ||
+          isGoogleSyncModalOpen ||
+          isApiGuideModalOpen ||
+          isHelpModalOpen ||
+          Boolean(currentAlert) ||
+          isChatOpen ||
+          isKaiStudioOpen ||
+          isNapOpen
+        }
       />
     </div>
   );

@@ -40,7 +40,11 @@ Originally developed as **RetroCal**, KAIRO V2.0 expands the original task manag
 KAIRO is designed as a community-oriented, self-hostable project. An explicit open-source license must still be added before the repository can be represented as formally open source; see [License](#10--license--credits).
 
 > [!IMPORTANT]
-> **V2.0 development status:** This README describes the V2.0 implementation specification and the local UI shown during development. The published `main` branch still documents the original V1.0 baseline at the time of writing. Live YouTube automatic search showed a permission error in the latest Classroom capture; end-to-end playback, cloud persistence and provider failover require verification with real credentials. Features below describe intended V2 behavior, not a claim that every integration has passed testing.
+> **Branch & Hackathon Extension Status (`feature/sarvam-skill-coach`):**
+> KAIRO V2.0 (Workspace, Task Desk, Calendar Desk, Classroom, Syllabus, Module Notes, Habit Desk, Notes Desk, Quick Notes, Spotify Mini-Player prototype, Pomodoro/Nap utilities) was built **prior to the Sarvam AI Year-End Hackathon 2026**.
+> On branch `feature/sarvam-skill-coach`, KAIRO extends into **KAIRO Skill Coach (Companion `KAI-01`)** for Track 04 (*Learn a New Skill*).
+> **Eligibility note:** Organizer rules regarding extending an existing personal project for Hackathon submission have **not yet been formally confirmed**; see [Hackathon Disclosure & Verification Matrix](#075--kairo--sarvam-ai-skill-coach-hackathon-extension) before treating hackathon eligibility as confirmed.
+> **KAIRO Echo hardware endpoints** (`POST /api/echo/transcribe`, `/api/echo/devices`) remain **disabled by default** (`ECHO_ENABLED=false`, `VITE_ECHO_ENABLED=false`).
 
 ## 01 / The Workspace
 
@@ -375,28 +379,64 @@ The V2 design uses the same syllabus records for progress, video selection and s
 
 **Frontend:** React, Vite, Tailwind CSS, Lucide icons and CSS design tokens. **Data:** Supabase/PostgreSQL, authentication and realtime sync where configured. **AI:** `@google/genai`, `groq-sdk`, structured tool calls. **Video:** YouTube Data API v3 search and IFrame embedding. **Utilities:** browser notifications, Web Audio and local persistence as supported by the implementation.
 
-### Project map (V2 key files)
+### Architecture, Pre-Existing vs. Hackathon Breakdown & File Map
+
+#### Pre-Existing KAIRO Features vs. Sarvam AI Hackathon Additions
+
+| Feature Area | Origin | Current Verification Status |
+| :--- | :--- | :--- |
+| **Workspace, Task Desk & Task Plans** | Pre-hackathon KAIRO | Verified locally & with Supabase RLS (`tasks`, `task_series`) |
+| **Calendar Desk, `[C]` / `[S]` / `[G]` Sync** | Pre-hackathon KAIRO | Verified locally & tested (45-test suite covers calendar projection & writes) |
+| **Classroom, Syllabus & Module Notes** | Pre-hackathon KAIRO | Decoupled `classroom`/`syllabus` + `module_notes`; live YouTube Data API search still depends on `YOUTUBE_API_KEY` |
+| **Habit Desk, Notes Desk & Quick Notes** | Pre-hackathon KAIRO | Verified locally (`habits`, `habit_logs`, `notes`) |
+| **Spotify Mini-Player (`View → Music`)** | Pre-hackathon KAIRO | Prototype UI enabled by default; live API controls gated on `VITE_SPOTIFY_POLICY_CONFIRMED=true` |
+| **KAIRO Echo Backend (`/api/echo/*`)** | Pre-hackathon KAIRO | **Disabled** (`ECHO_ENABLED=false`, `VITE_ECHO_ENABLED=false`) until hardware readiness |
+| **Skill Coach Core (`api/skill-coach.js`, `chatStore.js`)** | Hackathon (Phase 1) | Unit-tested & UI-verified (`SARVAM_MOCK_MODE=true`); live `sarvam-105b` Preview test pending |
+| **Document AI Syllabus Extractor (`api/doc-ai/*`, `pdfClient.js`)** | Hackathon (Phase 2) | Unit-tested & UI-verified in mock mode (PDF validation, <=5p slicing, duplicate guard); live Parse Preview test pending |
+| **Multilingual Voice (`api/sarvam/stt.js`, `useVoiceRecorder.js`)** | Hackathon (Phase 3) | **Live-verified** with 1 real English clip on `saaras:v4` (`1` credit / `₹0.0327` INR in `sarvam_usage_ledger`); ML/codemix live test pending |
+| **Interactive Quizzes & Weakness Analytics (`skillCoachAnalytics.js`)** | Hackathon (Phase 4) | Unit-tested (HMAC answer key, deterministic scoring) & UI-verified in mock mode; live `sarvam-105b` quiz test pending |
+| **Personalized Learning Plans (`learningPlanScheduler.js`)** | Hackathon (Phase 5) | Unit-tested & UI-verified (conflict checks, atomic `create_sarvam_learning_plan` RPC verified in DB audit); live `sarvam-105b` test pending |
+| **KAI-01 Animated Companion (`src/components/kai/*`)** | Hackathon (Phase 6–7) | 100% local SVG + CSS (`KaiCompanionSvg`, `KaiFloatingCompanion`), `prefers-reduced-motion`, shared `chatStore`, 0 API calls for animation |
+
+### Project map (`feature/sarvam-skill-coach`)
 
 ```text
 retrocal/                     # repository name; application brand is KAIRO
-├── api/
-│   ├── chat.js               # Dual-provider AI endpoint
-│   └── youtube.js            # Lecture discovery endpoint
+├── api/                      # 10 Vercel serverless endpoints (<=12 Hobby limit; _* are helpers)
+│   ├── chat.js               # Legacy Gemini / Groq terminal endpoint
+│   ├── skill-coach.js        # Sarvam 105B tutor, quiz & learning-plan endpoint
+│   ├── youtube.js            # Classroom lecture discovery endpoint
+│   ├── doc-ai/{jobs,organize,import}.js  # Async Document AI & idempotent Classroom import
+│   ├── sarvam/stt.js         # Authenticated Saaras Speech-to-Text multipart endpoint
+│   ├── echo/{devices,transcribe}.js      # Hardware standby (disabled when ECHO_ENABLED=false)
+│   └── notes/analyze.js      # On-demand note extraction
 ├── src/
-│   ├── App.jsx               # Application shell and navigation
-│   ├── CourseDesk.jsx         # Course lobby and lecture player
-│   ├── CalendarDesk.jsx       # Tasks, events and scheduled classes
-│   └── ChatDesk.jsx           # AI terminal
-├── public/
-│   ├── branding/              # KAIRO production assets (where integrated)
-│   └── kairo-classroom-demo.html  # Optional isolated test page
-├── docs/assets/               # README banner and screenshots
-├── .env.example               # Public configuration template, if present
-├── package.json
-└── README.md
+│   ├── App.jsx               # Shell, shared chatStore mount, lazy desk code-splitting
+│   ├── ChatDesk.jsx          # Unified KAIRO AI & Sarvam Skill Coach terminal
+│   ├── CourseDesk.jsx        # Decoupled Classroom lobby & YouTube player (+ Ask KAI)
+│   ├── components/kai/       # KAI-01 SVG companion, floating roamer & compact shared panel
+│   ├── utils/                # chatStore, learningPlanScheduler, skillCoachAnalytics, pdfClient
+│   └── ...                   # TaskDesk, CalendarDesk, SyllabusDesk, HabitDesk, NotesDesk
+├── supabase/migrations/      # Strict execution order documented in Section 04 / 07.5
+└── tests/                    # Node test suites (45 unit & security tests)
 ```
 
-This map highlights the files named in the V2 implementation spec; it is not an exhaustive listing of the local development branch.
+### Vercel Serverless Limits & Environment Matrix
+
+- **Function count:** `10` HTTP endpoints inside `api/` (helper modules prefixed with `_` are not deployed as standalone functions), compatible with Vercel Hobby's 12-function cap.
+- **Timeouts (`vercel.json`):** `25s–30s` `maxDuration` configured on `/api/skill-coach`, `/api/doc-ai/*`, `/api/sarvam/stt`, `/api/echo/transcribe`, and `/api/notes/analyze`.
+- **Payload bounds:** Client/server caps enforce `<= 3.5 MB` (max 5 pages per extraction via `pdf-lib` client slicer) and `<= 2.5 MB` audio (`<= 20s`) to stay well inside Vercel's 4.5 MB request body ceiling.
+- **Supabase Migration Execution Order (Important for Fresh Installs):**
+  Because `20261225_99_audit_corrective.sql` and `20261225_sarvam_phase2..5.sql` sort alphabetically *before* `20261225_sarvam_skill_coach.sql`, apply migrations **strictly in dependency order**:
+  1. `20261209_create_module_notes.sql`
+  2. `20261213_create_habits.sql`
+  3. `20261223_smart_plans_notes_echo.sql`
+  4. `20261225_sarvam_skill_coach.sql` *(base budget, ledger, learning profile, chat state tables)*
+  5. `20261225_sarvam_phase2_doc_ai.sql`
+  6. `20261225_sarvam_phase3_stt.sql`
+  7. `20261225_sarvam_phase4_coach.sql`
+  8. `20261225_sarvam_phase5_plans.sql`
+  9. `20261225_99_audit_corrective.sql` *(canonical 9-arg RPCs, role REVOKEs, owner triggers)*
 
 ### API contracts (V2 specification)
 
@@ -479,6 +519,12 @@ KAIRO includes a floating, draggable retro `MUSIC` utility accessible via **View
   - **Task Plans** divide long-term roadmaps into sequential milestones across preferred weekdays/intervals with deadline feasibility warnings, conflict alerts, and editable previews.
 - **Plan Management & Deterministic Analytics:** Open **Tasks → Task Plans** to track active/completed/archived plans, apply scoped edits (`This occurrence only`, `This & future`, `All unfinished`), preview **Smart Rescheduling** (keep, single, shift remaining, or redistribute before deadline) preserving completed history, and inspect deterministic SVGs (planned vs. actual curve, weekly completions, on-time rate) with optional on-demand AI insights.
 - **Unified Notes Desk & Floating Quick Notes:** Access **Notes Desk** from the Workspace selector (with `[TEXT]` and `[ECHO]` badges, pinning, archiving, debounced auto-save, offline draft preservation, manual Convert to Task, and optional AI action extraction via `POST /api/notes/analyze`) and toggle **View → Quick Notes** for a draggable desktop window / mobile bottom sheet synced to the same `notes` table.
+
+### 07.5 / KAIRO × Sarvam AI Skill Coach (Hackathon Extension)
+
+- **Default Safe Mock Mode (`SARVAM_MOCK_MODE=true`):** Keeps development, automated tests, and initial Vercel Preview deployments at **0 live credits**. Switching to live mode requires setting `SARVAM_MOCK_MODE=false` alongside server-only `SARVAM_API_KEY`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, and `SARVAM_QUIZ_SECRET`.
+- **Fail-Closed Budget Protection:** Live Sarvam requests always require authenticated Supabase sessions (`401` otherwise) and persistent atomic Postgres credit reservation (`reserve_sarvam_credits` / `finalize_sarvam_credits`), preserving the **400-credit protected reserve** out of the 1,000-credit allocation (`599` spendable remaining after `1` live STT test) and failing closed (`503`) if persistent accounting is unavailable.
+- **Bundle & Performance Optimization:** Secondary desks (`CourseDesk`, `HabitDesk`, `NotesDesk`), `ChatDesk`, `pdf-lib` (`vendor-pdf`, loaded on demand only when attaching PDFs), `supabase`, `react`, `date-fns`, and `lucide-react` are split cleanly in `vite.config.js` (`index` main entry reduced from `1,025.44 kB` to `402.39 kB` / `102.95 kB` gzip).
 
 ### KAIRO Echo — Transcript-First Voice Hardware Backend (Hardware Standby)
 

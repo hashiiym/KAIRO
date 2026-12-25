@@ -24,6 +24,8 @@ import {
   Music,
   StickyNote,
   Check,
+  Sparkles,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { sound } from '../utils/audio';
 import { supabase, signInWithGoogle, signOut } from '../utils/storage';
@@ -66,6 +68,9 @@ export default function RetroMenuBar({
   isMusicOpen,
   onToggleQuickNotes,
   isQuickNotesOpen,
+  onToggleKai,
+  isKaiVisible = true,
+  onOpenKaiStudio,
   theme,
   onThemeChange,
   density,
@@ -582,6 +587,45 @@ export default function RetroMenuBar({
                       OPEN
                     </span>
                   )}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    sound.playClick();
+                    onToggleKai?.();
+                    closeMenus();
+                  }}
+                  className="w-full text-left px-3 py-1.5 hover:bg-[var(--kairo-primary)] hover:text-[var(--kairo-primary-fg)] flex items-center justify-between gap-2 cursor-pointer"
+                >
+                  <span className="flex items-center gap-2">
+                    <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                    <span>KAI Companion</span>
+                  </span>
+                  {isKaiVisible && (
+                    <span className="text-[10px] font-bold px-1.5 py-0.5 bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)] rounded-[2px]">
+                      ON
+                    </span>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    sound.playClick();
+                    onOpenKaiStudio?.();
+                    closeMenus();
+                  }}
+                  className="w-full text-left px-3 py-1.5 hover:bg-[var(--kairo-primary)] hover:text-[var(--kairo-primary-fg)] flex items-center justify-between gap-2 cursor-pointer"
+                >
+                  <span className="flex items-center gap-2">
+                    <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                    <span>Customize KAI</span>
+                  </span>
+                  <span className="text-[9px] font-mono text-[var(--kairo-muted)] group-hover:text-current">
+                    Studio
+                  </span>
                 </button>
 
                 <div className="border-t border-[var(--kairo-border-subtle)] my-1.5" />

@@ -1,5 +1,20 @@
 {
   "functions": {
+    "api/skill-coach.js": {
+      "maxDuration": 30
+    },
+    "api/sarvam/stt.js": {
+      "maxDuration": 30
+    },
+    "api/doc-ai/jobs.js": {
+      "maxDuration": 30
+    },
+    "api/doc-ai/organize.js": {
+      "maxDuration": 30
+    },
+    "api/doc-ai/import.js": {
+      "maxDuration": 25
+    },
     "api/echo/transcribe.js": {
       "maxDuration": 30
     },

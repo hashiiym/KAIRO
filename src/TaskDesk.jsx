@@ -57,12 +57,22 @@ export default function TaskDesk({
   activeFilter: propActiveFilter,
   onSelectFilter,
   onSelectTag,
+  focusedPlanTarget = null,
+  weakConcepts = [],
+  onAskKaiAboutPlan = null,
 }) {
   const editHandler = onEditTask || onOpenEdit;
 
   // Study rows are derived views only; never send them to ordinary task storage.
   const [regularTasks, setTasks] = useState(initialTasks || []);
-  const [deskSection, setDeskSection] = useState('tasks'); // 'tasks' | 'plans'
+  const [deskSection, setDeskSection] = useState(() =>
+    focusedPlanTarget?.seriesId ? 'plans' : 'tasks'
+  );
+  useEffect(() => {
+    if (focusedPlanTarget?.seriesId) {
+      setDeskSection('plans');
+    }
+  }, [focusedPlanTarget?.seriesId, focusedPlanTarget?.nonce]);
   useEffect(() => {
     setTasks(initialTasks || []);
   }, [initialTasks]);
@@ -468,6 +478,9 @@ export default function TaskDesk({
           onToggleTask={handleToggle}
           onEditTask={editHandler}
           onNewPlan={onNewPlan}
+          initialPlanTarget={focusedPlanTarget}
+          weakConcepts={weakConcepts}
+          onAskKaiAboutPlan={onAskKaiAboutPlan}
         />
       ) : (
         <>

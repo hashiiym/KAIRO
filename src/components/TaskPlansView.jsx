@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   ArrowLeft,
   Calendar,
@@ -10,6 +10,7 @@ import {
   Edit3,
   AlertTriangle,
   RefreshCw,
+  Sparkles,
 } from 'lucide-react';
 import RetroButton from './ui/RetroButton';
 import ProgressBar from './ui/ProgressBar';
@@ -20,6 +21,7 @@ import RetroWindow from './RetroWindow';
 import TaskPlanAnalytics from './TaskPlanAnalytics';
 import { sound } from '../utils/audio';
 import { computePlanAnalytics, previewSmartReschedule } from '../utils/taskScheduling';
+import { buildAdaptivePlanAdjustmentPreview } from '../utils/learningPlanScheduler';
 import {
   addMilestoneToPlan,
   applySmartRescheduleChanges,
@@ -34,10 +36,20 @@ export default function TaskPlansView({
   onToggleTask,
   onEditTask,
   onNewPlan,
+  initialPlanTarget = null,
+  weakConcepts = [],
+  onAskKaiAboutPlan = null,
 }) {
   const [filterStatus, setFilterStatus] = useState('active'); // 'active' | 'completed' | 'archived'
-  const [selectedPlanId, setSelectedPlanId] = useState(null);
+  const [selectedPlanId, setSelectedPlanId] = useState(() => initialPlanTarget?.seriesId || null);
   const [detailTab, setDetailTab] = useState('milestones'); // 'milestones' | 'analytics'
+
+  useEffect(() => {
+    if (initialPlanTarget?.seriesId) {
+      setSelectedPlanId(initialPlanTarget.seriesId);
+      setDetailTab('milestones');
+    }
+  }, [initialPlanTarget?.seriesId, initialPlanTarget?.nonce]);
 
   // Edit plan metadata inline
   const [isEditingPlan, setIsEditingPlan] = useState(false);
@@ -95,7 +107,16 @@ export default function TaskPlansView({
 
   const reschedulePreview = useMemo(() => {
     if (!selectedEntry || !showRescheduler) {
-      return { changes: [], warnings: [], unachievable: false };
+      return { changes: [], newMilestones: [], warnings: [], unachievable: false };
+    }
+    if (['shift_next_week', 'reduce_30m', 'prioritize_weak'].includes(reschedStrategy)) {
+      return buildAdaptivePlanAdjustmentPreview({
+        plan: selectedEntry.plan,
+        planTasks: selectedEntry.planTasks,
+        mode: reschedStrategy,
+        weakConcepts,
+        todayStr,
+      });
     }
     return previewSmartReschedule({
       planTasks: selectedEntry.planTasks,
@@ -112,6 +133,8 @@ export default function TaskPlansView({
     reschedMissedId,
     reschedStartDate,
     reschedDeadline,
+    weakConcepts,
+    todayStr,
   ]);
 
   const handleOpenPlan = (entry) => {
@@ -204,7 +227,14 @@ export default function TaskPlansView({
     setIsApplyingResched(true);
     setStatusError('');
     try {
-      await applySmartRescheduleChanges(reschedulePreview.changes, tasks);
+      if (Array.isArray(reschedulePreview.changes) && reschedulePreview.changes.length > 0) {
+        await applySmartRescheduleChanges(reschedulePreview.changes, tasks);
+      }
+      if (Array.isArray(reschedulePreview.newMilestones) && reschedulePreview.newMilestones.length > 0) {
+        for (const nm of reschedulePreview.newMilestones) {
+          await addMilestoneToPlan(selectedEntry.plan, nm, selectedEntry.planTasks);
+        }
+      }
       sound.playComplete();
       setShowRescheduler(false);
     } catch (err) {
@@ -282,6 +312,22 @@ export default function TaskPlansView({
                 <Edit3 className="w-3 h-3" />
                 <span>Edit</span>
               </RetroButton>
+
+              {onAskKaiAboutPlan && analytics.remainingMilestones.length > 0 && (
+                <RetroButton
+                  size="xs"
+                  variant="secondary"
+                  onClick={() =>
+                    onAskKaiAboutPlan({
+                      plan,
+                      nextMilestone: analytics.remainingMilestones[0],
+                    })
+                  }
+                >
+                  <Sparkles className="w-3 h-3 text-[var(--kairo-accent)]" />
+                  <span>Ask KAI Next</span>
+                </RetroButton>
+              )}
 
               {hasOverdueOrMissed && (
                 <RetroButton
@@ -489,10 +535,13 @@ export default function TaskPlansView({
                   <option value="single">Reschedule only selected/missed task</option>
                   <option value="shift_remaining">Shift remaining unfinished schedule</option>
                   <option value="redistribute">Redistribute unfinished tasks before deadline</option>
+                  <option value="prioritize_weak">Adaptive: Prioritize weak concepts first</option>
+                  <option value="reduce_30m">Adaptive: Lighter 30 min/day pace</option>
+                  <option value="shift_next_week">Adaptive: Move unfinished tasks to next week</option>
                 </select>
               </div>
 
-              {reschedStrategy !== 'keep' && (
+              {!['keep', 'prioritize_weak', 'reduce_30m', 'shift_next_week'].includes(reschedStrategy) && (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div>
                     <label className="block text-[11px] font-semibold mb-1">New Start / Target Date</label>
@@ -574,7 +623,11 @@ export default function TaskPlansView({
                 <RetroButton
                   size="sm"
                   variant="accent"
-                  disabled={isApplyingResched || reschedulePreview.changes.length === 0}
+                  disabled={
+                    isApplyingResched ||
+                    ((reschedulePreview.changes?.length || 0) === 0 &&
+                      (reschedulePreview.newMilestones?.length || 0) === 0)
+                  }
                   onClick={handleApplyReschedule}
                 >
                   {isApplyingResched ? 'Applying…' : 'Confirm Schedule Update'}

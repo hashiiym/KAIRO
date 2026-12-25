@@ -5,6 +5,7 @@ import tailwindcss from '@tailwindcss/vite'
 // https://vite.dev/config/
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
+  const loadedByVite = (globalThis.__KAIRO_VITE_ENV_KEYS__ ||= new Set())
   for (const key of [
     'GROQ_API_KEY',
     'GEMINI_API_KEY',
@@ -16,14 +17,41 @@ export default defineConfig(({ mode }) => {
     'ECHO_MAX_BYTES',
     'ECHO_MAX_DURATION_SEC',
     'ECHO_MAX_REQUESTS_PER_MIN',
+    'ECHO_ENABLED',
+    'SARVAM_API_KEY',
+    'SARVAM_CHAT_MODEL',
+    'SARVAM_STT_MODEL',
+    'SARVAM_ENABLED',
+    'SARVAM_MOCK_MODE',
+    'SARVAM_PHASE_BUDGET_CREDITS',
+    'SARVAM_TOTAL_BUDGET_CREDITS',
+    'SARVAM_PROTECTED_RESERVE_CREDITS',
+    'SARVAM_USER_RPM_LIMIT',
+    'SARVAM_USER_DAILY_CREDITS',
+    'SARVAM_ENABLE_GUEST_MOCK',
+    'SARVAM_PHASE2_BUDGET_CREDITS',
+    'SARVAM_DOC_MAX_BYTES',
+    'SARVAM_DOC_MAX_PAGES',
+    'SARVAM_PHASE3_BUDGET_CREDITS',
+    'SARVAM_PHASE4_BUDGET_CREDITS',
+    'SARVAM_PHASE5_BUDGET_CREDITS',
+    'SARVAM_QUIZ_SECRET',
+    'SARVAM_STT_MAX_BYTES',
+    'SARVAM_STT_MAX_DURATION_SEC',
   ]) {
-    if (env[key] && !process.env[key]) {
+    if (env[key] !== undefined && (!process.env[key] || loadedByVite.has(key))) {
       process.env[key] = env[key]
+      loadedByVite.add(key)
     }
   }
 
   const API_ROUTES = {
     '/api/chat': '/api/chat.js',
+    '/api/skill-coach': '/api/skill-coach.js',
+    '/api/sarvam/stt': '/api/sarvam/stt.js',
+    '/api/doc-ai/jobs': '/api/doc-ai/jobs.js',
+    '/api/doc-ai/organize': '/api/doc-ai/organize.js',
+    '/api/doc-ai/import': '/api/doc-ai/import.js',
     '/api/youtube': '/api/youtube.js',
     '/api/notes/analyze': '/api/notes/analyze.js',
     '/api/echo/devices': '/api/echo/devices.js',
@@ -54,7 +82,7 @@ export default defineConfig(({ mode }) => {
                   const rawBuffer = Buffer.concat(chunks);
                   req._rawBuffer = rawBuffer;
                   const ct = String(req.headers['content-type'] || '').toLowerCase();
-                  if (!ct.includes('audio/wav') && !ct.includes('multipart/form-data') && !ct.includes('octet-stream')) {
+                  if (!ct.includes('audio/') && !ct.includes('application/pdf') && !ct.includes('multipart/form-data') && !ct.includes('octet-stream')) {
                     const text = rawBuffer.toString('utf8');
                     try {
                       req.body = text ? JSON.parse(text) : {};
@@ -87,6 +115,23 @@ export default defineConfig(({ mode }) => {
         }
       }
     ],
+    build: {
+      rolldownOptions: {
+        output: {
+          manualChunks(id) {
+            if (!id.includes('node_modules')) return undefined
+            if (id.includes('react-dom') || /[\\/]react[\\/]/.test(id) || id.includes('scheduler')) {
+              return 'vendor-react'
+            }
+            if (id.includes('@supabase')) return 'vendor-supabase'
+            if (id.includes('lucide-react')) return 'vendor-icons'
+            if (id.includes('pdf-lib') || id.includes('pako') || id.includes('@pdf-lib')) return 'vendor-pdf'
+            if (id.includes('date-fns')) return 'vendor-date'
+            return undefined
+          },
+        },
+      },
+    },
   }
 })
 

@@ -18,10 +18,12 @@ import {
   PanelLeftOpen,
   Maximize2,
   Minimize2,
+  Sparkles,
 } from 'lucide-react';
 import { format, addDays, parseISO } from 'date-fns';
 import confetti from 'canvas-confetti';
 import RetroWindow from './components/RetroWindow';
+import { emitKaiAchievement } from './utils/kaiBehavior';
 import { INITIAL_SYLLABUS } from './SyllabusDesk';
 import { sound } from './utils/audio';
 import { supabase } from './utils/storage';
@@ -130,6 +132,7 @@ export default function CourseDesk({
   onSyllabusChange,
   moduleNotes: externalModuleNotes,
   targetTopic,
+  onAskKaiLecture,
 }) {
   const providedItems = externalClassroomItems ?? externalSyllabusItems;
   const onItemsChange = onClassroomChange ?? onSyllabusChange;
@@ -400,6 +403,7 @@ export default function CourseDesk({
   }, [activeTopic]);
 
   const persistTopicUpdate = async (topicId, updates) => {
+    const prevItem = syllabusItems.find((item) => item.id === topicId);
     updateSyllabusItems((prev) =>
       prev.map((item) => (item.id === topicId ? { ...item, ...updates } : item))
     );
@@ -415,11 +419,29 @@ export default function CourseDesk({
         if (error) {
           console.error('Supabase classroom update error:', error);
           showFeedback(`Cloud sync warning: ${error.message}`);
+          return false;
         }
       } catch (err) {
         console.error('Failed to update classroom row in Supabase:', err);
+        return false;
       }
     }
+
+    if (updates?.is_learned === true && !prevItem?.is_learned) {
+      const subjectItems = syllabusItems.filter(
+        (i) => i.subject === prevItem?.subject
+      );
+      const courseCompleted =
+        subjectItems.length > 0 &&
+        subjectItems.every((i) => i.id === topicId || Boolean(i.is_learned));
+      emitKaiAchievement({
+        type: 'celebrate',
+        reason: courseCompleted ? 'course_milestone' : 'topic_learned',
+        dedupKey: courseCompleted ? `course:${prevItem?.subject}` : `classroom:${topicId}`,
+        major: Boolean(courseCompleted),
+      });
+    }
+    return true;
   };
 
   const handleToggleLearned = async (topicItem) => {
@@ -1162,6 +1184,23 @@ export default function CourseDesk({
               <span>Auto-Schedule</span>
             </RetroButton>
           </div>
+          {onAskKaiLecture && activeTopic && (
+            <RetroButton
+              variant="accent"
+              size="xs"
+              onClick={() =>
+                onAskKaiLecture({
+                  subject: activeTopic.subject,
+                  moduleName: activeTopic.module_name,
+                  topic: activeTopic.topic,
+                })
+              }
+              title="Ask KAI Skill Coach about this lecture"
+            >
+              <Sparkles className="w-3 h-3" />
+              <span className="hidden sm:inline">Ask KAI</span>
+            </RetroButton>
+          )}
           <RetroButton variant="secondary" size="xs" onClick={handleBackToLobby}>
             <ArrowLeft className="w-3 h-3" />
             <span>Lobby</span>
