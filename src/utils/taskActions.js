@@ -1,8 +1,10 @@
 import { sound } from './audio';
 import { storage, supabase, normalizeTag } from './storage';
+import { validateFileForImportTarget } from './fileClassification';
 
 /**
  * Parses a CSV File object and imports task rows into Supabase + local storage.
+ * Validates file type & content so curriculum or module notes CSVs are rejected cleanly.
  */
 export function importTasksCsvFile(file, { fallbackTag = '#WORK', onComplete, onError } = {}) {
   if (!file) return;
@@ -12,6 +14,18 @@ export function importTasksCsvFile(file, { fallbackTag = '#WORK', onComplete, on
     try {
       const text = event.target?.result;
       if (!text || typeof text !== 'string') return;
+
+      const validation = validateFileForImportTarget({
+        fileName: file.name,
+        mimeType: file.type,
+        sizeBytes: file.size || text.length,
+        textContent: text,
+        expectedTarget: 'tasks_csv',
+      });
+      if (!validation.ok) {
+        onError?.(validation.error, validation.recommendation);
+        return;
+      }
 
       const lines = text
         .split(/\r\n|\n|\r/)
@@ -144,9 +158,11 @@ export function exportTasksToJson(tasksList) {
 /**
  * Confirms and wipes all tasks from Supabase and local storage.
  */
-export async function wipeAllUserTasks() {
-  const confirmed = window.confirm('Wipe all tasks? This action cannot be undone.');
-  if (!confirmed) return false;
+export async function wipeAllUserTasks({ skipConfirm = false } = {}) {
+  if (!skipConfirm) {
+    const confirmed = window.confirm('Wipe all tasks? This action cannot be undone.');
+    if (!confirmed) return false;
+  }
 
   sound.playDelete();
 

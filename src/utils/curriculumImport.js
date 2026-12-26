@@ -1,4 +1,4 @@
-import { supabase } from './storage';
+import { supabase } from './storage.js';
 import {
   parseCsv,
   isTaskCsv,
@@ -6,7 +6,8 @@ import {
   parseCsvInt,
   normalizeNullableCsvString,
   parseSyllabusCsvRecords,
-} from './csv';
+} from './csv.js';
+import { isModuleNotesCsv } from './fileClassification.js';
 
 /**
  * Parameterized RFC-4180 CSV importer targeting a Supabase curriculum table
@@ -34,6 +35,15 @@ export async function importCurriculumCsvText(
     return {
       ok: false,
       error: 'This is a task CSV. Use File → Import Tasks CSV to keep tasks out of Syllabus and Classroom.',
+      recommendation: { target: 'tasks_csv', label: 'Switch to Import Tasks CSV' },
+    };
+  }
+
+  if (isModuleNotesCsv(parsedRows)) {
+    return {
+      ok: false,
+      error: 'This is a Module Notes CSV (`subject, module_name, notes_url`). Use Syllabus → Import Notes CSV instead.',
+      recommendation: { target: 'module_notes_csv', label: 'Switch to Import Notes CSV' },
     };
   }
 

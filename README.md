@@ -118,10 +118,21 @@ KAIRO's general AI mode remains separate from Skill Coach. Gemini/Groq fallback 
 | Module Notes | Notes and linked study resources |
 | Notes Desk / Quick Notes | Capture, pin, archive and convert notes into tasks |
 | Habit Desk | Habit tracking and progress |
+| Backup & Restore | Full/selective SHA-256 JSON backup, conflict preview, non-destructive merge restore and reminders |
+| Drag & Drop Imports | Reusable `FileDropzone` across Tasks, Syllabus, Classroom, Module Notes, Habits and Skill Coach PDFs |
 | Focus utilities | Pomodoro and rest timers, sounds and reminders |
 | Appearance | Retro themes, View menu and companion personalization |
 
 Spotify mini-player controls remain gated by configuration and policy confirmation. KAIRO Echo is an experimental transcript-first hardware extension and is disabled for this hackathon release.
+
+### Backup, restore and upload safety
+
+Open **File → Backup & Restore…** to export a versioned `KAIRO_BACKUP_YYYY-MM-DD_HH-MM.json` snapshot or restore an archive:
+
+- **Included categories:** Tasks, Task Plans & Series, Syllabus, Classroom, Module Notes, Notes Desk, Habits & History, Learning Profile, read-only Quiz Archive, KAI Studio preferences and Theme & Sound settings.
+- **Explicitly excluded:** API keys, auth tokens, Supabase service-role credentials, device credentials, Sarvam credit ledgers/budgets and third-party Google Calendar/Spotify sessions.
+- **Security & restore integrity:** Verifies SHA-256 checksums, blocks prototype-pollution keys and privileged tables, leaves exported quiz scores read-only (no forged evidence), stamps the signed-in `user_id` across parent/child records (`task_series`/`notes`/`habits` before `tasks`/`habit_logs`), preserves newer existing records by default, and offers one-click **Download Backup First (.json)** before destructive wipes or bulk deletions.
+- **Smart upload classification:** Reusable drag-and-drop (`FileDropzone`) and content inspection block accidental cross-imports (e.g., Task CSVs dropped into Syllabus/Classroom, Curriculum CSVs dropped into Tasks, or CSVs/JSON dropped into Skill Coach PDF upload) and suggest the matching importer.
 
 ## Architecture
 
@@ -167,6 +178,11 @@ The browser handles presentation, local companion behavior and editable previews
 | [`src/utils/kaiBehavior.js`](src/utils/kaiBehavior.js) | Local autonomous behavior scheduler |
 | [`src/utils/skillCoachAnalytics.js`](src/utils/skillCoachAnalytics.js) | Learning progress and weakness analysis |
 | [`src/utils/learningPlanScheduler.js`](src/utils/learningPlanScheduler.js) | Local schedule generation and conflict checks |
+| [`src/utils/backup.js`](src/utils/backup.js) | Paginated SHA-256 backup creation, conflict preview and merge restore |
+| [`src/utils/fileClassification.js`](src/utils/fileClassification.js) | CSV/JSON/PDF signature inspection and destination recommendations |
+| [`src/components/BackupRestoreModal.jsx`](src/components/BackupRestoreModal.jsx) | Backup & Restore manager UI and reminders |
+| [`src/components/ui/FileDropzone.jsx`](src/components/ui/FileDropzone.jsx) | Reusable keyboard- and touch-accessible drag-and-drop uploader |
+| [`src/components/ConfirmDestructiveModal.jsx`](src/components/ConfirmDestructiveModal.jsx) | Backup-first safety confirmation dialog for wipes and bulk deletions |
 | [`supabase/migrations/`](supabase/migrations/) | Database changes, RLS and privileged RPCs |
 | [`tests/`](tests/) | Regression, security and behavior tests |
 
@@ -306,9 +322,9 @@ The following reflects the repository's [build log](docs/hackathon/BUILD_LOG.md)
 
 | Area | Last documented result |
 | --- | --- |
-| Automated test suite | **55/55 passed** after the behavior refinement |
-| Lint and production build | 0 lint errors; build passed |
-| Desktop and mobile QA | Seven viewport widths from 320px to 1920px checked during Phase 8; subsequent Studio/behavior tests recorded |
+| Automated test suite | **70/70 passed** (including backup, restore security, CSV/PDF classification, Task/Syllabus separation and calendar sync suites) |
+| Lint and production build | 0 `oxlint` errors; `vite build` passed |
+| Desktop and mobile QA | Verified across 320px–1920px viewports plus headless Chrome E2E checks (desktop light/dark + 390px mobile backup/restore, CSV mismatch guard, wipe safety modal, zero Sarvam calls) |
 | Supabase | Live two-account RLS and corrective RPC checks reported passed |
 | English Saaras V4 transcription | One live API request passed using a short synthesized English clip; real microphone and multilingual live validation still needed |
 | Sarvam 105B tutoring | Implemented; mock-verified, remaining live checks not documented |

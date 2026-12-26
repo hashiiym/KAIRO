@@ -32,6 +32,7 @@ import KaiCompanionSvg from './components/kai/KaiCompanionSvg';
 import ProgressBar from './components/ui/ProgressBar';
 import { DEFAULT_KAI_PREFERENCES } from './utils/kaiPreferences';
 import { formatBytesCompact, CLIENT_MAX_PDF_PAGES } from './utils/pdfClient';
+import { validateFileForImportTarget } from './utils/fileClassification';
 
 function renderInlineTokens(text, keyPrefix = 'inl') {
   if (!text) return null;
@@ -703,7 +704,9 @@ export default function ChatDesk({
   const [planPreferredTime, setPlanPreferredTime] = useState('19:00');
   const [planIncludeWeekends, setPlanIncludeWeekends] = useState(true);
   const [isDraggingPdf, setIsDraggingPdf] = useState(false);
+  const [pdfDropNotice, setPdfDropNotice] = useState('');
   const [copiedVoice, setCopiedVoice] = useState(false);
+  const pdfDragDepthRef = useRef(0);
 
   const voiceRecorder = useVoiceRecorder({
     onActivityChange: (nextState) => setVoiceActivityState?.(nextState),
@@ -715,6 +718,50 @@ export default function ChatDesk({
   const messagesEndRef = useRef(null);
   const inputRef = useRef(null);
   const pdfInputRef = useRef(null);
+
+  const handleCandidatePdfFile = async (f) => {
+    if (!f) return;
+    setPdfDropNotice('');
+    let sampleText = '';
+    const isPdfExt =
+      /\.pdf$/i.test(f.name || '') || String(f.type || '').toLowerCase() === 'application/pdf';
+    if (!isPdfExt && (f.size || 0) <= 512 * 1024) {
+      try {
+        sampleText = await f.slice(0, 8192).text();
+      } catch {}
+    } else if (isPdfExt) {
+      try {
+        const buf = await f.slice(0, 8).arrayBuffer();
+        const headerBytes = new Uint8Array(buf);
+        const check = validateFileForImportTarget({
+          fileName: f.name,
+          mimeType: f.type,
+          sizeBytes: f.size,
+          headerBytes,
+          expectedTarget: 'coach_pdf',
+        });
+        if (!check.ok) {
+          setPdfDropNotice(check.error);
+          return;
+        }
+      } catch {}
+    }
+
+    if (!isPdfExt) {
+      const check = validateFileForImportTarget({
+        fileName: f.name,
+        mimeType: f.type,
+        sizeBytes: f.size,
+        textContent: sampleText,
+        expectedTarget: 'coach_pdf',
+      });
+      setPdfDropNotice(check.error || 'Only PDF syllabus documents are supported here.');
+      return;
+    }
+
+    if (mode !== 'coach') switchMode('coach');
+    selectPdfAttachment?.(f);
+  };
 
   const onCloseRef = useRef(onClose);
   useEffect(() => {
@@ -796,33 +843,43 @@ export default function ChatDesk({
         accept="application/pdf,.pdf"
         onChange={(e) => {
           const f = e.target.files?.[0];
-          if (f) {
-            if (mode !== 'coach') switchMode('coach');
-            selectPdfAttachment?.(f);
-          }
+          if (f) handleCandidatePdfFile(f);
           e.target.value = '';
         }}
         className="hidden"
         aria-label="Upload Syllabus PDF"
       />
       <div
-        onDragOver={(e) => {
+        onDragEnter={(e) => {
           if (e.dataTransfer?.types?.includes('Files')) {
             e.preventDefault();
+            e.stopPropagation();
+            pdfDragDepthRef.current += 1;
             setIsDraggingPdf(true);
           }
         }}
+        onDragOver={(e) => {
+          if (e.dataTransfer?.types?.includes('Files')) {
+            e.preventDefault();
+            e.stopPropagation();
+            e.dataTransfer.dropEffect = 'copy';
+          }
+        }}
         onDragLeave={(e) => {
-          if (e.currentTarget === e.target) setIsDraggingPdf(false);
+          if (e.dataTransfer?.types?.includes('Files')) {
+            e.preventDefault();
+            e.stopPropagation();
+            pdfDragDepthRef.current = Math.max(0, pdfDragDepthRef.current - 1);
+            if (pdfDragDepthRef.current === 0) setIsDraggingPdf(false);
+          }
         }}
         onDrop={(e) => {
           e.preventDefault();
+          e.stopPropagation();
+          pdfDragDepthRef.current = 0;
           setIsDraggingPdf(false);
           const f = e.dataTransfer?.files?.[0];
-          if (f) {
-            if (mode !== 'coach') switchMode('coach');
-            selectPdfAttachment?.(f);
-          }
+          if (f) handleCandidatePdfFile(f);
         }}
         className={`relative w-full h-[100dvh] md:h-[88vh] md:max-h-[780px] md:max-w-3xl flex flex-col font-mono shadow-none md:shadow-[8px_8px_0px_#1B1B1B] border-0 md:border-2 ${
           isDraggingPdf ? 'md:border-[#F3701E]' : 'md:border-[#1B1B1B]'
@@ -1614,6 +1671,24 @@ export default function ChatDesk({
         )}
 
         {/* Document Attachment, Page Range Selector & Extraction Progress Strip (Skill Coach) */}
+        {pdfDropNotice && (
+          <div
+            role="alert"
+            className="border-t border-[#3A3A3A] bg-[#2D1B1E] px-3 py-2 flex items-center justify-between gap-2 text-[11px] text-[#F97066]"
+          >
+            <span className="flex items-center gap-1.5">
+              <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+              <span>{pdfDropNotice}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setPdfDropNotice('')}
+              className="underline text-[10px] text-[#E8D8C9] cursor-pointer shrink-0"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
         {mode === 'coach' &&
           (attachedPdf || docJobState.error || activeDocument) && (
             <div className="border-t border-[#3A3A3A] bg-[#22252B] px-3 py-2 space-y-1.5 text-[11px]">

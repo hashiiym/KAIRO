@@ -6,6 +6,7 @@ import {
   Plus,
   MoreHorizontal,
   Download,
+  Upload,
   RefreshCw,
   Pencil,
   Flame,
@@ -20,7 +21,10 @@ import ProgressBar from './ui/ProgressBar';
 import DropdownMenu from './ui/DropdownMenu';
 import EmptyState from './ui/EmptyState';
 import HabitModal from './HabitModal';
+import ImportDropModal from './ImportDropModal';
 import { sound } from '../utils/audio';
+import { supabase } from '../utils/storage';
+import { analyzeBackupArchive, executeBackupRestore } from '../utils/backup';
 import {
   HABIT_CATEGORIES,
   addDaysLocal,
@@ -169,19 +173,26 @@ export default function HabitDesk({ onClose, authUserId = 'anon' }) {
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingHabit, setEditingHabit] = useState(null);
+  const [isImportModalOpen, setIsImportModalOpen] = useState(false);
+  const [importStatusBanner, setImportStatusBanner] = useState('');
 
   useEffect(() => {
     let active = true;
-    setIsLoading(true);
-    loadHabitsAndLogs().then((res) => {
-      if (!active) return;
-      setHabits(res.habits);
-      setLogs(res.logs);
-      setCloudSynced(res.cloudSynced);
-      setIsLoading(false);
-    });
+    const refreshHabits = () => {
+      setIsLoading(true);
+      loadHabitsAndLogs().then((res) => {
+        if (!active) return;
+        setHabits(res.habits);
+        setLogs(res.logs);
+        setCloudSynced(res.cloudSynced);
+        setIsLoading(false);
+      });
+    };
+    refreshHabits();
+    window.addEventListener('retrocal_habits_updated', refreshHabits);
     return () => {
       active = false;
+      window.removeEventListener('retrocal_habits_updated', refreshHabits);
     };
   }, [authUserId]);
 
@@ -447,6 +458,18 @@ export default function HabitDesk({ onClose, authUserId = 'anon' }) {
                     <Download className="w-3.5 h-3.5" />
                     <span>Export Habits JSON</span>
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      sound.playClick();
+                      close();
+                      setIsImportModalOpen(true);
+                    }}
+                    className="w-full text-left px-3 py-1.5 hover:bg-[var(--kairo-primary)] hover:text-[var(--kairo-primary-fg)] flex items-center gap-2 cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>Restore Habits Backup…</span>
+                  </button>
                 </>
               )}
             </DropdownMenu>
@@ -454,6 +477,21 @@ export default function HabitDesk({ onClose, authUserId = 'anon' }) {
         }
       >
         <div className="font-mono text-xs text-[var(--kairo-fg)] min-w-0 space-y-4">
+          {importStatusBanner && (
+            <div
+              role="status"
+              className="px-3 py-2 border border-[var(--kairo-border-strong)] bg-[var(--kairo-elevated)] rounded-[var(--kairo-radius)] text-xs flex items-center justify-between gap-2"
+            >
+              <span>{importStatusBanner}</span>
+              <button
+                type="button"
+                onClick={() => setImportStatusBanner('')}
+                className="underline text-[10px] cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
           {isLoading ? (
             <div className="p-8 text-center text-xs text-[var(--kairo-muted)]">
               Loading habits…
@@ -478,6 +516,17 @@ export default function HabitDesk({ onClose, authUserId = 'anon' }) {
                   </RetroButton>
                   <RetroButton variant="secondary" size="sm" onClick={handleLoadSampleHabits}>
                     Load Sample Habits
+                  </RetroButton>
+                  <RetroButton
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      sound.playClick();
+                      setIsImportModalOpen(true);
+                    }}
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>Restore Habits JSON</span>
                   </RetroButton>
                 </>
               }
@@ -901,6 +950,50 @@ export default function HabitDesk({ onClose, authUserId = 'anon' }) {
         habit={editingHabit}
         onSave={handleSaveHabit}
         onDelete={handleDeleteHabit}
+      />
+
+      <ImportDropModal
+        isOpen={isImportModalOpen}
+        onClose={() => setIsImportModalOpen(false)}
+        target="habit_json"
+        onConfirmImport={async ({ file, text }) => {
+          const existingSnap = { habits: { habits, logs } };
+          const analysis = await analyzeBackupArchive(text, {
+            filename: file.name,
+            existingSnapshot: existingSnap,
+          });
+          if (!analysis.ok) {
+            return { ok: false, error: analysis.error };
+          }
+          const hasHabits = analysis.categories.some((c) => c.id === 'habits');
+          if (!hasHabits) {
+            return {
+              ok: false,
+              error: 'This JSON file does not contain Habit records. Use File → Backup & Restore.',
+            };
+          }
+          const results = await executeBackupRestore(analysis, {
+            selectedCategoryIds: ['habits'],
+            supabaseClient: supabase,
+            authUserId,
+            existingSnapshot: existingSnap,
+          });
+          if (results.habits?.error) {
+            return { ok: false, error: results.habits.error };
+          }
+          const addedHabits = results.habits?.newHabits || [];
+          const addedLogs = results.habits?.newLogs || [];
+          const nextHabits = [...habits, ...addedHabits];
+          const nextLogs = [...logs, ...addedLogs];
+          setHabits(nextHabits);
+          setLogs(nextLogs);
+          cacheHabitsState(nextHabits, nextLogs);
+          setImportStatusBanner(
+            `Restored ${addedHabits.length} habit(s) and ${addedLogs.length} check-in log(s).`
+          );
+          setTimeout(() => setImportStatusBanner(''), 6000);
+          return { ok: true };
+        }}
       />
     </>
   );

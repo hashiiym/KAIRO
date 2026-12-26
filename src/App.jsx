@@ -30,7 +30,14 @@ import {
   exportTasksToJson,
   wipeAllUserTasks,
 } from './utils/taskActions';
-import { importCurriculumCsvFile } from './utils/curriculumImport';
+import { importCurriculumCsvText } from './utils/curriculumImport';
+import {
+  readBackupMetadata,
+  writeBackupMetadata,
+  isBackupReminderDue,
+} from './utils/backup';
+import { HABITS_STORAGE_KEY, HABIT_LOGS_STORAGE_KEY } from './utils/habits';
+import { readCachedNotes, NOTES_UPDATED_EVENT } from './utils/notes';
 import {
   clearLocalModuleNotesCache,
   fetchModuleNotesFromSupabase,
@@ -68,6 +75,9 @@ const CourseDesk = React.lazy(() => import('./CourseDesk'));
 const HabitDesk = React.lazy(() => import('./components/HabitDesk'));
 const ChatDesk = React.lazy(() => import('./ChatDesk'));
 const KaiStudioModal = React.lazy(() => import('./components/kai/KaiStudioModal'));
+const BackupRestoreModal = React.lazy(() => import('./components/BackupRestoreModal'));
+const ImportDropModal = React.lazy(() => import('./components/ImportDropModal'));
+const ConfirmDestructiveModal = React.lazy(() => import('./components/ConfirmDestructiveModal'));
 
 const WORKSPACE_VIEWS = [
   {
@@ -133,9 +143,6 @@ export default function App() {
   // Single coordinated dropdown state ('file' | 'view' | 'workspace-nav' | null)
   const [activeMenu, setActiveMenu] = useState(null);
   const viewSelectorRef = useRef(null);
-  const globalCsvInputRef = useRef(null);
-  const globalSyllabusCsvInputRef = useRef(null);
-  const globalClassroomCsvInputRef = useRef(null);
 
   // Application State
   const [tasks, setTasks] = useState(() => storage.getTasks());
@@ -189,6 +196,11 @@ export default function App() {
   const [isQuickNotesOpen, setIsQuickNotesOpen] = useState(false);
   const [isQuickNotesMinimized, setIsQuickNotesMinimized] = useState(false);
   const [isKaiStudioOpen, setIsKaiStudioOpen] = useState(false);
+  const [isBackupModalOpen, setIsBackupModalOpen] = useState(false);
+  const [backupModalTab, setBackupModalTab] = useState('backup');
+  const [importModalTarget, setImportModalTarget] = useState(null);
+  const [destructiveDialog, setDestructiveDialog] = useState(null);
+  const [backupReminderDismissed, setBackupReminderDismissed] = useState(false);
   const [selectedNoteId, setSelectedNoteId] = useState(null);
   const [supabaseUserId, setSupabaseUserId] = useState('anon');
   const [isSupabaseAuthReady, setIsSupabaseAuthReady] = useState(() => !supabase);
@@ -595,7 +607,22 @@ export default function App() {
     }
   };
   const handleDeleteTask = (id) => storage.deleteTask(id);
-  const handleClearCompleted = () => storage.clearCompleted();
+  const handleClearCompleted = () => {
+    const completedCount = tasks.filter((t) => t.completed).length;
+    if (completedCount === 0) return;
+    setDestructiveDialog({
+      title: 'CLEAR COMPLETED TASKS',
+      description: `Remove ${completedCount} completed task${completedCount === 1 ? '' : 's'} from Task Desk permanently?`,
+      backupCategories: ['tasks'],
+      confirmButtonLabel: `Clear ${completedCount} Completed`,
+      onConfirmDelete: async () => {
+        await storage.clearCompleted();
+        setGlobalStatusBanner(`Cleared ${completedCount} completed tasks.`);
+        setTimeout(() => setGlobalStatusBanner(''), 4000);
+        return true;
+      },
+    });
+  };
   const handleImportTasks = (newTasks) => storage.addTasks(newTasks);
 
   const handleOpenEditTask = (task) => {
@@ -699,38 +726,125 @@ export default function App() {
     return await storage.addTask(cleanUpdates);
   };
 
-  // Shared File Menu Data Handlers (Tasks, Syllabus, Classroom)
-  const triggerFileInput = (ref) => {
-    if (ref?.current) {
-      ref.current.value = '';
-      ref.current.click();
-    }
+  const handleGlobalExportJson = () => exportTasksToJson(tasks);
+
+  const buildLocalBackupSnapshot = () => {
+    let habitsObj = { habits: [], logs: [] };
+    try {
+      const hRaw = localStorage.getItem(HABITS_STORAGE_KEY);
+      const lRaw = localStorage.getItem(HABIT_LOGS_STORAGE_KEY);
+      habitsObj = {
+        habits: hRaw ? JSON.parse(hRaw) : [],
+        logs: lRaw ? JSON.parse(lRaw) : [],
+      };
+    } catch {}
+    return {
+      tasks,
+      taskSeries,
+      syllabus: syllabusItems,
+      classroom: classroomItems,
+      moduleNotes,
+      notes: readCachedNotes(supabaseUserId),
+      habits: habitsObj,
+      learningProfile: sharedChat.learningProfile || null,
+      kaiPreferences: kaiPrefs,
+      theme,
+      density,
+      soundEnabled: sound.enabled !== false,
+    };
   };
 
-  const handleGlobalCsvChange = (e) => {
-    const file = e?.target?.files?.[0];
-    if (!file) return;
-    importTasksCsvFile(file, {
-      onComplete: (newTasks, combined) => {
-        setTasks(combined);
-        setGlobalStatusBanner({
-          isError: false,
-          message: `Imported ${newTasks.length} tasks (${newTasks[0].tag}).`,
-        });
+  // Prevent browser navigation when files are accidentally dropped outside a FileDropzone
+  useEffect(() => {
+    const preventFileNav = (e) => {
+      if (e.dataTransfer?.types?.includes?.('Files')) {
+        e.preventDefault();
+      }
+    };
+    window.addEventListener('dragover', preventFileNav);
+    window.addEventListener('drop', preventFileNav);
+    return () => {
+      window.removeEventListener('dragover', preventFileNav);
+      window.removeEventListener('drop', preventFileNav);
+    };
+  }, []);
+
+  const handleGlobalWipeTasks = () => {
+    setDestructiveDialog({
+      title: 'WIPE ALL TASKS',
+      description:
+        'Permanently delete every task in Task Desk from cloud storage and this browser? Existing plans will lose their linked tasks.',
+      backupCategories: ['tasks', 'taskSeries'],
+      confirmButtonLabel: 'Wipe All Tasks',
+      onConfirmDelete: async () => {
+        const wiped = await wipeAllUserTasks({ skipConfirm: true });
+        if (!wiped) return false;
+        setTasks([]);
+        setGlobalStatusBanner('All tasks wiped.');
         setTimeout(() => setGlobalStatusBanner(''), 5000);
-      },
-      onError: (msg) => {
-        setGlobalStatusBanner({ isError: true, message: msg });
+        return true;
       },
     });
   };
 
-  const handleCurriculumCsvChange = (e, { tableName, localKey, eventName, items, setter }) => {
-    const file = e?.target?.files?.[0];
-    if (!file) return;
-    e.target.value = '';
+  const handleDownloadCsvSampleTemplate = (targetKind) => {
+    sound.playClick();
+    let filename = 'kairo_sample.csv';
+    let csv = '';
+    if (targetKind === 'tasks_csv') {
+      filename = 'kairo_tasks_sample.csv';
+      csv =
+        'Title,Date,Time,Priority,Category\n' +
+        '"Review Embedded C Pointers",2026-12-28,19:00,HIGH,STUDY\n' +
+        '"Complete Weekly Backup",2026-12-29,09:30,MEDIUM,ROUTINE\n';
+    } else if (targetKind === 'classroom_csv') {
+      filename = 'kairo_classroom_sample.csv';
+      csv =
+        'Subject,Module,Topic,VideoID,ScheduledDate\n' +
+        '"Embedded Systems","Module 1: Basics","Pointers & Memory","dQw4w9WgXcQ",2026-12-28\n' +
+        '"Embedded Systems","Module 1: Basics","Bitwise Operators","",\n';
+    } else {
+      filename = 'kairo_syllabus_sample.csv';
+      csv =
+        'Subject,Module,Topic\n' +
+        '"Embedded Systems","Module 1: Basics","Binary & Hexadecimal"\n' +
+        '"Embedded Systems","Module 1: Basics","Timers & Interrupts"\n';
+    }
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  };
 
-    const currentItems = items || [];
+  const handleDropModalImport = async ({ file, text, target }) => {
+    if (target === 'tasks_csv') {
+      return await new Promise((resolve) => {
+        importTasksCsvFile(file, {
+          onComplete: (newTasks, combined) => {
+            setTasks(combined);
+            setGlobalStatusBanner({
+              isError: false,
+              message: `Imported ${newTasks.length} tasks (${newTasks[0].tag}).`,
+            });
+            setTimeout(() => setGlobalStatusBanner(''), 5000);
+            resolve({ ok: true });
+          },
+          onError: (msg, recommendation) => resolve({ ok: false, error: msg, recommendation }),
+        });
+      });
+    }
+
+    const isClassroom = target === 'classroom_csv';
+    const tableName = isClassroom ? 'classroom' : 'syllabus';
+    const localKey = isClassroom ? 'retrocal_classroom_v1' : 'retrocal_syllabus_v1';
+    const eventName = isClassroom ? 'retrocal_classroom_updated' : 'retrocal_syllabus_updated';
+    const currentItems = isClassroom ? classroomItems : syllabusItems;
+    const setter = isClassroom ? setClassroomItems : setSyllabusItems;
     const maxOrder = currentItems.reduce(
       (max, item) =>
         typeof item.sort_order === 'number' && Number.isFinite(item.sort_order)
@@ -739,37 +853,89 @@ export default function App() {
       0
     );
 
-    importCurriculumCsvFile(file, {
+    const result = await importCurriculumCsvText(text, {
       tableName,
       localStorageKey: localKey,
       eventName,
       startingOrder: Math.max(maxOrder + 1, currentItems.length + 1),
-      onError: (msg) => {
-        setGlobalStatusBanner({ isError: true, message: msg });
-      },
-      onSuccess: (result) => {
-        sound.playComplete();
-        const nextRows = result.syncedFromCloud ? result.rows : [...currentItems, ...result.rows];
-        setter(nextRows);
-        const label = tableName === 'classroom' ? 'classroom lectures' : 'syllabus topics';
-        setGlobalStatusBanner({
-          isError: false,
-          message: `Synced ${result.insertedCount} ${label} across ${result.subjectCount} subjects to Supabase.`,
-        });
-        setTimeout(() => setGlobalStatusBanner(''), 6000);
-      },
     });
+    if (!result.ok) return result;
+    const nextRows = result.syncedFromCloud ? result.rows : [...currentItems, ...result.rows];
+    setter(nextRows);
+    const label = isClassroom ? 'classroom lectures' : 'syllabus topics';
+    setGlobalStatusBanner({
+      isError: false,
+      message: `Synced ${result.insertedCount} ${label} across ${result.subjectCount} subjects to Supabase.`,
+    });
+    setTimeout(() => setGlobalStatusBanner(''), 6000);
+    return { ok: true };
   };
 
-  const handleGlobalExportJson = () => exportTasksToJson(tasks);
-
-  const handleGlobalWipeTasks = async () => {
-    const wiped = await wipeAllUserTasks();
-    if (!wiped) return;
-    setTasks([]);
-    setGlobalStatusBanner('All tasks wiped.');
-    setTimeout(() => setGlobalStatusBanner(''), 5000);
+  const handleBackupRestoreComplete = async (results) => {
+    try {
+      if (supabaseUserId && supabaseUserId !== 'anon') {
+        await storage.syncFromCloud?.();
+        setTasks(storage.getTasks());
+        loadAllCurriculum();
+      } else {
+        if (Array.isArray(results?.tasks?.restoredRows) && results.tasks.restoredRows.length > 0) {
+          await storage.addTasks(results.tasks.restoredRows);
+          setTasks(storage.getTasks());
+        }
+        if (Array.isArray(results?.syllabus?.restoredRows) && results.syllabus.restoredRows.length > 0) {
+          const merged = [...syllabusItems, ...results.syllabus.restoredRows];
+          setSyllabusItems(merged);
+          try {
+            localStorage.setItem('retrocal_syllabus_v1', JSON.stringify(merged));
+          } catch {}
+        }
+        if (Array.isArray(results?.classroom?.restoredRows) && results.classroom.restoredRows.length > 0) {
+          const merged = [...classroomItems, ...results.classroom.restoredRows];
+          setClassroomItems(merged);
+          try {
+            localStorage.setItem('retrocal_classroom_v1', JSON.stringify(merged));
+          } catch {}
+        }
+        if (
+          Array.isArray(results?.habits?.newHabits) &&
+          (results.habits.newHabits.length > 0 || (results.habits.newLogs?.length || 0) > 0)
+        ) {
+          try {
+            const curH = JSON.parse(localStorage.getItem(HABITS_STORAGE_KEY) || '[]');
+            const curL = JSON.parse(localStorage.getItem(HABIT_LOGS_STORAGE_KEY) || '[]');
+            localStorage.setItem(
+              HABITS_STORAGE_KEY,
+              JSON.stringify([...curH, ...results.habits.newHabits])
+            );
+            localStorage.setItem(
+              HABIT_LOGS_STORAGE_KEY,
+              JSON.stringify([...curL, ...(results.habits.newLogs || [])])
+            );
+          } catch {}
+        }
+      }
+      setKaiPrefs(loadKaiPreferences(supabaseUserId));
+      setTheme(getSavedTheme());
+      setDensity(getSavedDensity());
+      window.dispatchEvent(new CustomEvent(NOTES_UPDATED_EVENT));
+      window.dispatchEvent(new CustomEvent('retrocal_habits_updated'));
+      const restoredCount = Object.values(results || {}).reduce(
+        (sum, item) => sum + (Number(item?.restored) || 0),
+        0
+      );
+      setGlobalStatusBanner({
+        isError: false,
+        message: `Backup merge complete (${restoredCount} item${restoredCount === 1 ? '' : 's'} restored).`,
+      });
+      setTimeout(() => setGlobalStatusBanner(''), 6000);
+    } catch (err) {
+      console.warn('Post-restore refresh warning:', err);
+    }
   };
+
+  const backupMeta = readBackupMetadata(supabaseUserId);
+  const showPeriodicBackupReminder =
+    !backupReminderDismissed && isBackupReminderDue(backupMeta);
 
   const spotify = useSpotify({
     isOpen: isMusicOpen,
@@ -789,54 +955,19 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col retro-desktop-bg overflow-x-hidden">
-      {/* Hidden shared CSV file inputs for File > Import Tasks / Syllabus / Classroom CSV */}
-      <input
-        ref={globalCsvInputRef}
-        type="file"
-        accept=".csv"
-        onChange={handleGlobalCsvChange}
-        className="hidden"
-      />
-      <input
-        ref={globalSyllabusCsvInputRef}
-        type="file"
-        accept=".csv"
-        onChange={(e) =>
-          handleCurriculumCsvChange(e, {
-            tableName: 'syllabus',
-            localKey: 'retrocal_syllabus_v1',
-            eventName: 'retrocal_syllabus_updated',
-            items: syllabusItems,
-            setter: setSyllabusItems,
-          })
-        }
-        className="hidden"
-      />
-      <input
-        ref={globalClassroomCsvInputRef}
-        type="file"
-        accept=".csv"
-        onChange={(e) =>
-          handleCurriculumCsvChange(e, {
-            tableName: 'classroom',
-            localKey: 'retrocal_classroom_v1',
-            eventName: 'retrocal_classroom_updated',
-            items: classroomItems,
-            setter: setClassroomItems,
-          })
-        }
-        className="hidden"
-      />
-
       {/* Minimal Global System Toolbar */}
       <RetroMenuBar
         activeMenu={activeMenu}
         setActiveMenu={setActiveMenu}
         onNewTask={handleOpenNewTask}
-        onImportCsv={() => triggerFileInput(globalCsvInputRef)}
-        onImportSyllabusCsv={() => triggerFileInput(globalSyllabusCsvInputRef)}
-        onImportClassroomCsv={() => triggerFileInput(globalClassroomCsvInputRef)}
+        onImportCsv={() => setImportModalTarget('tasks_csv')}
+        onImportSyllabusCsv={() => setImportModalTarget('syllabus_csv')}
+        onImportClassroomCsv={() => setImportModalTarget('classroom_csv')}
         onExportJson={handleGlobalExportJson}
+        onOpenBackupModal={(tab = 'backup') => {
+          setBackupModalTab(tab);
+          setIsBackupModalOpen(true);
+        }}
         onWipeTasks={handleGlobalWipeTasks}
         onOpenAuth={() => setIsAuthModalOpen(true)}
         onOpenGoogleSync={() => setIsGoogleSyncModalOpen(true)}
@@ -894,6 +1025,9 @@ export default function App() {
           isHelpModalOpen ||
           Boolean(currentAlert) ||
           isChatOpen ||
+          isBackupModalOpen ||
+          Boolean(importModalTarget) ||
+          Boolean(destructiveDialog) ||
           isNapOpen
         }
         spotify={spotify}
@@ -919,12 +1053,53 @@ export default function App() {
           isHelpModalOpen ||
           Boolean(currentAlert) ||
           isChatOpen ||
+          isBackupModalOpen ||
+          Boolean(importModalTarget) ||
+          Boolean(destructiveDialog) ||
           isNapOpen
         }
       />
 
       {/* Main Workstation Container */}
       <main className="flex-1 max-w-[1600px] w-full mx-auto p-[var(--kairo-desk-pad)] space-y-[var(--kairo-panel-gap)] min-w-0">
+        {showPeriodicBackupReminder && (
+          <div
+            role="status"
+            className="px-3.5 py-2 border border-[var(--kairo-border-strong)] bg-[var(--kairo-surface)] text-[var(--kairo-fg)] rounded-[var(--kairo-radius)] text-xs font-mono flex flex-wrap items-center justify-between gap-2 shadow-[var(--kairo-shadow-sm)]"
+          >
+            <span>
+              {backupMeta.lastBackupAt
+                ? `Backup reminder: last verified backup was ${new Date(backupMeta.lastBackupAt).toLocaleDateString()}.`
+                : 'Backup reminder: save a verified JSON snapshot of your KAIRO workspace.'}
+            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  sound.playClick();
+                  setBackupModalTab('backup');
+                  setIsBackupModalOpen(true);
+                }}
+                className="px-2 py-0.5 border border-[var(--kairo-border-strong)] bg-[var(--kairo-accent)] text-[#1B1B1B] font-bold rounded-[var(--kairo-radius)] text-[11px] cursor-pointer"
+              >
+                Backup Now
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  writeBackupMetadata(supabaseUserId, {
+                    lastReminderDismissedAt: new Date().toISOString(),
+                  });
+                  setBackupReminderDismissed(true);
+                }}
+                className="text-[11px] underline text-[var(--kairo-muted)] hover:text-[var(--kairo-fg)] cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
+
         {globalStatusBanner && (
           <div
             role={globalStatusBanner?.isError ? 'alert' : 'status'}
@@ -1143,6 +1318,9 @@ export default function App() {
                     taskSeries={taskSeries}
                     onTaskSeriesChange={setTaskSeries}
                     onNewPlan={handleOpenNewPlan}
+                    onRequestImportCsv={() => setImportModalTarget('tasks_csv')}
+                    onRequestWipeTasks={handleGlobalWipeTasks}
+                    authUserId={supabaseUserId}
                     studyTasks={studyTasks}
                     onToggleStudyTask={handleToggleStudyTask}
                     onOpenStudyTask={handleOpenStudyTask}
@@ -1247,6 +1425,9 @@ export default function App() {
               taskSeries={taskSeries}
               onTaskSeriesChange={setTaskSeries}
               onNewPlan={handleOpenNewPlan}
+              onRequestImportCsv={() => setImportModalTarget('tasks_csv')}
+              onRequestWipeTasks={handleGlobalWipeTasks}
+              authUserId={supabaseUserId}
               studyTasks={studyTasks}
               onToggleStudyTask={handleToggleStudyTask}
               onOpenStudyTask={handleOpenStudyTask}
@@ -1491,6 +1672,68 @@ export default function App() {
         </React.Suspense>
       )}
 
+      {isBackupModalOpen && (
+        <React.Suspense fallback={null}>
+          <BackupRestoreModal
+            isOpen={isBackupModalOpen}
+            onClose={() => setIsBackupModalOpen(false)}
+            initialTab={backupModalTab}
+            supabaseClient={supabase}
+            authUserId={supabaseUserId}
+            localStateSnapshot={buildLocalBackupSnapshot()}
+            onSwitchToImportTarget={(targetId) => {
+              setIsBackupModalOpen(false);
+              setImportModalTarget(targetId);
+            }}
+            onRestoreComplete={handleBackupRestoreComplete}
+          />
+        </React.Suspense>
+      )}
+
+      {importModalTarget && (
+        <React.Suspense fallback={null}>
+          <ImportDropModal
+            isOpen={Boolean(importModalTarget)}
+            onClose={() => setImportModalTarget(null)}
+            target={importModalTarget}
+            onSwitchTarget={(nextTarget) => {
+              if (nextTarget === 'backup_json') {
+                setImportModalTarget(null);
+                setBackupModalTab('restore');
+                setIsBackupModalOpen(true);
+              } else {
+                setImportModalTarget(nextTarget);
+              }
+            }}
+            onDownloadSample={
+              importModalTarget === 'tasks_csv' ||
+              importModalTarget === 'syllabus_csv' ||
+              importModalTarget === 'classroom_csv'
+                ? () => handleDownloadCsvSampleTemplate(importModalTarget)
+                : null
+            }
+            onConfirmImport={handleDropModalImport}
+          />
+        </React.Suspense>
+      )}
+
+      {destructiveDialog && (
+        <React.Suspense fallback={null}>
+          <ConfirmDestructiveModal
+            isOpen={Boolean(destructiveDialog)}
+            onClose={() => setDestructiveDialog(null)}
+            title={destructiveDialog.title}
+            description={destructiveDialog.description}
+            backupCategories={destructiveDialog.backupCategories}
+            supabaseClient={supabase}
+            authUserId={supabaseUserId}
+            localStateSnapshot={buildLocalBackupSnapshot()}
+            confirmButtonLabel={destructiveDialog.confirmButtonLabel}
+            onConfirmDelete={destructiveDialog.onConfirmDelete}
+          />
+        </React.Suspense>
+      )}
+
       {/* Phase 6 & 7 Persistent Personalized Floating KAI-01 Companion (Shared chatStore) */}
       <KaiFloatingCompanion
         chatState={sharedChat}
@@ -1511,6 +1754,9 @@ export default function App() {
           Boolean(currentAlert) ||
           isChatOpen ||
           isKaiStudioOpen ||
+          isBackupModalOpen ||
+          Boolean(importModalTarget) ||
+          Boolean(destructiveDialog) ||
           isNapOpen
         }
       />
