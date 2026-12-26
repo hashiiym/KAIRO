@@ -33,6 +33,7 @@ export const PRIORITY_WEIGHTS = {
 export default function CalendarDesk({
   tasks,
   googleEvents = [],
+  googleSyncStatus = null,
   classroomItems = null,
   syllabusItems = [],
   studyTasks = null,
@@ -326,14 +327,34 @@ export default function CalendarDesk({
             onOpenGoogleSync();
           }}
           className="min-h-[40px] md:min-h-0 px-2.5 h-7 border border-[var(--kairo-border-subtle)] bg-[var(--kairo-surface)] hover:border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] text-[11px] font-mono flex items-center gap-1.5 cursor-pointer transition-colors duration-150"
-          title="Configure Google Calendar Sync"
+          title={
+            googleSyncStatus?.lastSyncedAt
+              ? `Last synced ${new Date(googleSyncStatus.lastSyncedAt).toLocaleTimeString()}`
+              : 'Configure Google Calendar Sync'
+          }
         >
           <span
             className={`w-2 h-2 rounded-full ${
-              googleEvents.length > 0 ? 'bg-[var(--kairo-primary)]' : 'bg-[var(--kairo-muted)]'
+              googleSyncStatus?.conflicts?.length > 0
+                ? 'bg-[var(--kairo-danger)]'
+                : googleSyncStatus?.status === 'reconnect_required'
+                  ? 'bg-[#F3701E]'
+                  : googleSyncStatus?.status === 'connected'
+                    ? 'bg-emerald-500'
+                    : googleEvents.length > 0
+                      ? 'bg-[var(--kairo-primary)]'
+                      : 'bg-[var(--kairo-muted)]'
             }`}
           />
-          <span>G-Cal: {googleEvents.length} synced</span>
+          <span>
+            {googleSyncStatus?.conflicts?.length > 0
+              ? `G-Cal: ${googleSyncStatus.conflicts.length} conflict`
+              : googleSyncStatus?.status === 'reconnect_required'
+                ? 'G-Cal: Reconnect'
+                : googleSyncStatus?.status === 'connected'
+                  ? `G-Cal: ${googleEvents.length} synced`
+                  : `G-Cal: ${googleEvents.length}`}
+          </span>
         </button>
       </div>
 

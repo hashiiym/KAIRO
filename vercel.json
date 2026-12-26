@@ -20,8 +20,17 @@
     },
     "api/notes/analyze.js": {
       "maxDuration": 25
+    },
+    "api/google-calendar.js": {
+      "maxDuration": 25
     }
   },
+  "crons": [
+    {
+      "path": "/api/google-calendar?action=cron_reconcile",
+      "schedule": "0 2 * * *"
+    }
+  ],
   "rewrites": [
     {
       "source": "/spotify-callback",

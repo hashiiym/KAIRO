@@ -169,6 +169,16 @@ export async function wipeAllUserTasks({ skipConfirm = false } = {}) {
 
   sound.playDelete();
 
+  const syncedTasks = (storage.getTasks() || []).filter((t) => t.sync_to_google);
+  let googleCalendarMod = null;
+  if (syncedTasks.length > 0) {
+    try {
+      const mod = await import('./googleCalendar.js');
+      googleCalendarMod = mod.googleCalendar;
+      await googleCalendarMod.queuePreDelete(syncedTasks.map((t) => t.id));
+    } catch {}
+  }
+
   const { error } = await supabase.from('tasks').delete().eq('user_id', user.id);
   if (error) {
     alert('Failed to wipe tasks from database: ' + error.message);
@@ -176,5 +186,8 @@ export async function wipeAllUserTasks({ skipConfirm = false } = {}) {
   }
 
   storage.saveTasks([]);
+  if (syncedTasks.length > 0 && googleCalendarMod) {
+    googleCalendarMod.deleteTasksFromGoogle(syncedTasks).catch(() => {});
+  }
   return true;
 }

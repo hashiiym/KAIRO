@@ -29,6 +29,7 @@ export default function TaskModal({
   defaultTime,
   existingTasks = [],
   prefill = null,
+  isGoogleConnected = false,
 }) {
   const todayStr = useMemo(() => new Date().toISOString().split('T')[0], []);
   const [mode, setMode] = useState('single'); // 'single' | 'recurring' | 'sequence'
@@ -41,6 +42,7 @@ export default function TaskModal({
   const [tag, setTag] = useState('WORK');
   const [notes, setNotes] = useState('');
   const [reminder, setReminder] = useState('15m');
+  const [syncToGoogle, setSyncToGoogle] = useState(false);
   const [editScope, setEditScope] = useState('single'); // 'single' | 'this_and_future' | 'all_unfinished'
 
   // Recurring mode fields
@@ -88,6 +90,7 @@ export default function TaskModal({
       setTag((task.tag || 'WORK').replace(/^#/, ''));
       setNotes(task.notes || '');
       setReminder(task.reminder || 'none');
+      setSyncToGoogle(Boolean(task.sync_to_google));
     } else {
       const initMode = prefill?.initialMode || 'single';
       setMode(initMode);
@@ -98,6 +101,7 @@ export default function TaskModal({
       setTag((prefill?.tag || 'WORK').replace(/^#/, ''));
       setNotes(prefill?.notes || '');
       setReminder(prefill?.reminder || '15m');
+      setSyncToGoogle(Boolean(isGoogleConnected));
 
       setFrequency('weekdays');
       setRecInterval(1);
@@ -293,6 +297,7 @@ export default function TaskModal({
           tag,
           notes: notes.trim(),
           reminder,
+          sync_to_google: Boolean(syncToGoogle),
           ...(prefill?.source_note_id ? { source_note_id: prefill.source_note_id } : {}),
           ...(task?.series_id ? { _editScope: editScope } : {}),
         });
@@ -333,9 +338,13 @@ export default function TaskModal({
               priority,
               tag,
               reminder,
+              syncToGoogle: Boolean(syncToGoogle),
             },
           },
-          occurrences: finalRecOccurrences,
+          occurrences: finalRecOccurrences.map((occ) => ({
+            ...occ,
+            sync_to_google: Boolean(syncToGoogle),
+          })),
         });
         sound.playComplete();
         onClose();
@@ -371,9 +380,13 @@ export default function TaskModal({
               priority,
               tag: tag === 'WORK' ? 'PLAN' : tag,
               reminder,
+              syncToGoogle: Boolean(syncToGoogle),
             },
           },
-          occurrences: finalSeqItems,
+          occurrences: finalSeqItems.map((occ) => ({
+            ...occ,
+            sync_to_google: Boolean(syncToGoogle),
+          })),
         });
         sound.playComplete();
         onClose();
@@ -572,15 +585,17 @@ export default function TaskModal({
 
           {/* MODE 1: Single Task Notes */}
           {mode === 'single' && (
-            <div>
-              <label className="block font-semibold mb-1 text-[11px]">Notes</label>
-              <textarea
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                rows={3}
-                placeholder="Additional details or checklist…"
-                className="w-full border border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] p-2 text-base md:text-xs bg-[var(--kairo-elevated)] text-[var(--kairo-fg)]"
-              />
+            <div className="space-y-2.5">
+              <div>
+                <label className="block font-semibold mb-1 text-[11px]">Notes</label>
+                <textarea
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  rows={3}
+                  placeholder="Additional details or checklist…"
+                  className="w-full border border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] p-2 text-base md:text-xs bg-[var(--kairo-elevated)] text-[var(--kairo-fg)]"
+                />
+              </div>
             </div>
           )}
 
@@ -998,6 +1013,23 @@ export default function TaskModal({
               )}
             </div>
           )}
+
+          <label className="flex items-center gap-2 text-[11px] cursor-pointer select-none border border-[var(--kairo-border-subtle)] bg-[var(--kairo-elevated)] px-2.5 py-2 rounded-[var(--kairo-radius)]">
+            <input
+              type="checkbox"
+              checked={syncToGoogle}
+              onChange={(e) => setSyncToGoogle(e.target.checked)}
+              className="accent-[#F3701E]"
+            />
+            <span>
+              Sync {mode === 'single' ? 'to Google Calendar' : 'all occurrences to Google Calendar'} (two-way)
+              {!isGoogleConnected && (
+                <span className="text-[10px] text-[var(--kairo-muted)] ml-1">
+                  (connect in Calendar → Google Sync)
+                </span>
+              )}
+            </span>
+          </label>
 
           {saveError && (
             <p

@@ -117,11 +117,18 @@ export async function createTaskSeriesWithTasks(seriesInput, taskRows) {
       row.occurrence_key || `${savedSeries.id}::${row.date || idx}::${idx + 1}`,
     original_scheduled_at:
       row.original_scheduled_at || `${row.date}T${row.time || '10:00'}`,
+    sync_to_google: Boolean(row.sync_to_google),
     tag: normalizeTag(row.tag),
   }));
 
   try {
     const savedTasks = await storage.addTasks(preparedTasks);
+    const syncedSaved = (savedTasks || []).filter((t) => t?.sync_to_google);
+    if (syncedSaved.length > 0) {
+      import('./googleCalendar.js')
+        .then(({ googleCalendar }) => googleCalendar.pushTaskChangesBulk(syncedSaved))
+        .catch(() => {});
+    }
     const cacheKeyId = userId || 'anon';
     const existingSeries = readCachedTaskSeries(cacheKeyId).filter((s) => s.id !== savedSeries.id);
     writeCachedTaskSeries(cacheKeyId, [savedSeries, ...existingSeries]);
@@ -278,6 +285,7 @@ export async function applySeriesScopedEdit(
     tag: updates.tag,
     notes: updates.notes,
     reminder: updates.reminder,
+    ...('sync_to_google' in updates ? { sync_to_google: Boolean(updates.sync_to_google) } : {}),
   };
 
   const results = [];
@@ -285,6 +293,21 @@ export async function applySeriesScopedEdit(
     const perTaskPatch =
       t.id === baseTask.id && updates.date ? { ...batchPatch, date: updates.date } : batchPatch;
     results.push(await storage.updateTask(t.id, perTaskPatch));
+  }
+
+  const syncedUpdates = results.filter((t) => t?.sync_to_google);
+  const unsyncedDeletes = results.filter((t, i) => !t?.sync_to_google && targetTasks[i]?.sync_to_google);
+  if (syncedUpdates.length > 0 || unsyncedDeletes.length > 0) {
+    import('./googleCalendar.js')
+      .then(({ googleCalendar }) => {
+        if (syncedUpdates.length > 0) {
+          googleCalendar.pushTaskChangesBulk(syncedUpdates).catch(() => {});
+        }
+        if (unsyncedDeletes.length > 0) {
+          googleCalendar.deleteTasksFromGoogle(unsyncedDeletes).catch(() => {});
+        }
+      })
+      .catch(() => {});
   }
   return results;
 }
@@ -313,6 +336,12 @@ export async function applySmartRescheduleChanges(changes = [], allTasks = []) {
       scheduling_history: nextHistory,
     });
     updatedRows.push(row);
+  }
+  const syncedRescheduled = updatedRows.filter((t) => t?.sync_to_google);
+  if (syncedRescheduled.length > 0) {
+    import('./googleCalendar.js')
+      .then(({ googleCalendar }) => googleCalendar.pushTaskChangesBulk(syncedRescheduled))
+      .catch(() => {});
   }
   return updatedRows;
 }
@@ -351,11 +380,24 @@ export async function addMilestoneToPlan(plan, milestoneInput, existingPlanTasks
 
 export async function deleteTaskSeriesAndTasks(seriesId, allTasks = [], { deleteTasks = true } = {}) {
   const userId = await storage.getTaskWriteUser();
-  const childIds = allTasks.filter((t) => t.series_id === seriesId).map((t) => t.id);
+  const childTasks = allTasks.filter((t) => t.series_id === seriesId);
+  const childIds = childTasks.map((t) => t.id);
+  const syncedChildren = childTasks.filter((t) => t.sync_to_google);
 
   if (deleteTasks) {
+    let googleCalendarMod = null;
+    if (syncedChildren.length > 0) {
+      try {
+        const mod = await import('./googleCalendar.js');
+        googleCalendarMod = mod.googleCalendar;
+        await googleCalendarMod.queuePreDelete(syncedChildren.map((t) => t.id));
+      } catch {}
+    }
     for (const id of childIds) {
       await storage.deleteTask(id);
+    }
+    if (syncedChildren.length > 0 && googleCalendarMod) {
+      googleCalendarMod.deleteTasksFromGoogle(syncedChildren).catch(() => {});
     }
   } else {
     for (const id of childIds) {
