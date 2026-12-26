@@ -61,6 +61,7 @@ test('Sarvam request builder enforces history bounds, V2 tools, and model constr
   });
   assert.equal(reqPayload.model, DEFAULT_SARVAM_MODEL);
   assert.ok(reqPayload.max_tokens <= 850);
+  assert.equal(reqPayload.reasoning_effort, 'none');
   assert.equal(reqPayload.tool_choice, 'auto');
   assert.equal(reqPayload.tools.length, 2);
 });
@@ -290,4 +291,81 @@ test('Mock generator covers practice questions & task proposals, and legacy /api
   const chatRes = makeMockRes();
   await chatHandler({ method: 'POST', body: { messages: [] } }, chatRes);
   assert.equal(chatRes.statusCode, 400);
+});
+
+
+test('Routine tutoring turns disable reasoning without altering conversation model or output caps', () => {
+  const turns = [{ role: 'user', content: 'Explain I2C in Malayalam.' }];
+  const payload = buildSarvamChatRequest({ turns, systemPrompt: 'Tutor', maxTokens: 300 });
+  assert.equal(payload.reasoning_effort, 'none');
+  assert.equal(payload.max_tokens, 300);
+  const conversation = buildSarvamChatRequest({
+    model: 'sarvam-105b-conversations', turns, systemPrompt: 'Tutor',
+  });
+  assert.equal(conversation.reasoning_effort, undefined);
+  assert.equal(conversation.tool_choice, 'auto');
+});
+
+test('Empty and reasoning-only completions are errors, while valid tool-only replies remain accepted', () => {
+  const normalize = (rawCompletion) => normalizeSarvamApiResult({
+    requestId: 'empty-test', model: 'sarvam-105b', mode: 'live', rawCompletion,
+  });
+  const empty = normalize({
+    choices: [{ finish_reason: 'length', message: { content: null, reasoning_content: 'not a visible answer' } }],
+    usage: { prompt_tokens: 100, completion_tokens: 850, total_tokens: 950 },
+  });
+  assert.equal(empty.status, 'error');
+  assert.equal(empty.errorCode, 'empty_response');
+  assert.equal(empty.finishReason, 'length');
+  assert.equal(empty.reply, '');
+  assert.equal(empty.usage.outputTokens, 850);
+  assert.match(empty.error, /output limit/);
+  assert.equal(normalize({ choices: [] }).status, 'error');
+  assert.equal(normalize({ choices: [{ message: { content: '   ' } }] }).status, 'error');
+  const normal = normalize({ choices: [{ finish_reason: 'stop', message: { content: 'I2C uses two wires.' } }] });
+  assert.equal(normal.status, 'ok');
+  assert.equal(normal.reply, 'I2C uses two wires.');
+  const proposal = normalize({ choices: [{ finish_reason: 'tool_calls', message: {
+    content: null, tool_calls: [{ function: { name: 'propose_task', arguments: JSON.stringify({ title: 'Revise I2C' }) } }],
+  } }] });
+  assert.equal(proposal.status, 'ok');
+  assert.equal(proposal.proposals.length, 1);
+});
+
+test('Live reasoning-only response settles used credits and returns an actionable HTTP error', async () => {
+  let settlement;
+  let callCount = 0;
+  const snapshot = { remainingSpendable: 590, protectedReserve: 400 };
+  const budgetManager = {
+    reserve: async () => ({ allowed: true, estimatedCredits: 2, usedPersistentDb: true, snapshot }),
+    finalize: async (input) => {
+      settlement = input;
+      return { confirmedCredits: 2, confirmedInr: 0.02, snapshot };
+    },
+    getSnapshot: () => snapshot,
+  };
+  const res = makeMockRes();
+  await handler({
+    method: 'POST', body: { requestId: 'empty-live-1', messages: [{ role: 'user', content: 'Explain I2C' }] },
+  }, res, {
+    mockMode: false, adminClient: null, budgetManager,
+    resolveUserFn: async () => ({ id: 'u1' }),
+    callSarvamFn: async ({ payload }) => {
+      callCount++;
+      assert.equal(payload.reasoning_effort, 'none');
+      return {
+        choices: [{ finish_reason: 'length', message: { content: null, reasoning_content: 'private' } }],
+        usage: { prompt_tokens: 100, completion_tokens: 850, total_tokens: 950 },
+      };
+    },
+  });
+  assert.equal(callCount, 1);
+  assert.equal(res.statusCode, 502);
+  assert.equal(res.body.status, 'error');
+  assert.equal(res.body.errorCode, 'empty_response');
+  assert.equal(res.body.usage.confirmedCredits, 2);
+  assert.equal(settlement.status, 'completed');
+  assert.equal(settlement.outputTokens, 850);
+  assert.equal(settlement.errorCode, 'empty_response');
+  assert.equal(JSON.stringify(res.body).includes('private'), false);
 });

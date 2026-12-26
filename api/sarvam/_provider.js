@@ -222,6 +222,8 @@ export function buildSarvamChatRequest({
   const safeModel = ALLOWED_SARVAM_MODELS.has(model) ? model : DEFAULT_SARVAM_MODEL;
   return {
     model: safeModel,
+    // Keep routine tutoring within its visible-answer budget; thinking otherwise consumes max_tokens.
+    ...(safeModel === 'sarvam-105b' ? { reasoning_effort: 'none' } : {}),
     messages: [{ role: 'system', content: systemPrompt }, ...turns],
     temperature: Math.max(0, Math.min(1, Number(temperature) || 0.45)),
     max_tokens: Math.max(128, Math.min(MAX_OUTPUT_TOKENS, Number(maxTokens) || MAX_OUTPUT_TOKENS)),
@@ -238,14 +240,17 @@ export function normalizeSarvamApiResult({
   preferredLanguage = 'en',
   fallbackProposalNote = '',
 }) {
-  const choice = rawCompletion?.choices?.[0]?.message || {};
+  const firstChoice = rawCompletion?.choices?.[0];
+  const choice = firstChoice?.message || {};
   const toolCalls = Array.isArray(choice.tool_calls) ? choice.tool_calls : [];
   const proposals = normalizeProposedActions(toolCalls, { preferredLanguage });
+  const finishReason = typeof firstChoice?.finish_reason === 'string' ? firstChoice.finish_reason : null;
 
-  const replyText = String(choice.content || '').trim() ||
+  const replyText = (typeof choice.content === 'string' ? choice.content.trim() : '') ||
     (proposals.length > 0
       ? fallbackProposalNote || 'I prepared an action proposal for your review below. Please confirm or adjust before saving.'
-      : 'No response generated.');
+      : '');
+  const emptyReply = !replyText;
 
   const usage = {
     inputTokens: Number(rawCompletion?.usage?.prompt_tokens) || 0,
@@ -255,14 +260,20 @@ export function normalizeSarvamApiResult({
 
   return {
     requestId,
-    status: 'ok',
+    status: emptyReply ? 'error' : 'ok',
     provider: 'sarvam',
     model,
     mode,
     reply: replyText,
     proposals,
     usage,
-    error: null,
+    finishReason,
+    errorCode: emptyReply ? 'empty_response' : null,
+    error: emptyReply
+      ? finishReason === 'length'
+        ? 'Sarvam reached its output limit before producing an answer. Try a shorter question.'
+        : 'Sarvam returned no answer. Please retry once.'
+      : null,
   };
 }
 
