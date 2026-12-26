@@ -1,64 +1,122 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import RetroWindow from './RetroWindow';
-import { storage } from '../utils/storage';
+import { storage, supabase, signInWithGoogle, signOut } from '../utils/storage';
 import { sound } from '../utils/audio';
-import { CheckCircle2, Copy } from 'lucide-react';
+import { CheckCircle2, Copy, LogIn, LogOut, ShieldAlert } from 'lucide-react';
 import Modal from './ui/Modal';
 import Tabs from './ui/Tabs';
 import RetroButton from './ui/RetroButton';
 import KairoLogo from './ui/KairoLogo';
 
-export default function AuthModal({ isOpen, onClose, user, onUpdateUser }) {
-  const [authMode, setAuthMode] = useState('profile');
+export default function AuthModal({
+  isOpen,
+  onClose,
+  user,
+  onUpdateUser,
+  promptReason = '',
+}) {
+  const isAuthenticated = Boolean(user && !user.isDemo && user.id && user.id !== 'guest-demo');
+  const [authMode, setAuthMode] = useState(() => (isAuthenticated ? 'profile' : 'login'));
+  const [authFlow, setAuthFlow] = useState('signin'); // 'signin' | 'signup'
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [authError, setAuthError] = useState('');
+  const [authNotice, setAuthNotice] = useState('');
   const [copiedSql, setCopiedSql] = useState(false);
 
   const supabaseEnv = storage.getSupabaseEnvStatus();
 
-  const handleLoginSubmit = (e) => {
+  useEffect(() => {
+    if (!isOpen) return;
+    setAuthError('');
+    setAuthNotice('');
+    setAuthMode(isAuthenticated && !promptReason ? 'profile' : 'login');
+  }, [isOpen, isAuthenticated, promptReason]);
+
+  const handlePasswordSubmit = async (e) => {
     e.preventDefault();
-    sound.playAdd();
-    const newUser = {
-      id: 'usr-' + Math.random().toString(36).substr(2, 6),
-      email: email || 'operator@kairo.app',
-      name: name || email.split('@')[0] || 'KAIRO Operator',
-      isDemo: false,
-      lastSync: new Date().toLocaleTimeString(),
-    };
-    storage.setUser(newUser);
-    onUpdateUser(newUser);
-    setAuthMode('profile');
+    if (!supabase) {
+      setAuthError('Supabase authentication is not configured in environment variables.');
+      return;
+    }
+    setBusy(true);
+    setAuthError('');
+    setAuthNotice('');
+    sound.playClick();
+
+    try {
+      if (authFlow === 'signup') {
+        const { data, error } = await supabase.auth.signUp({
+          email: email.trim(),
+          password,
+          options: {
+            emailRedirectTo: window.location.origin,
+            data: name.trim() ? { full_name: name.trim() } : undefined,
+          },
+        });
+        if (error) throw error;
+        if (data?.user && data?.session) {
+          sound.playComplete();
+          onClose?.();
+        } else {
+          sound.playAdd();
+          setAuthNotice('Verification email sent. Confirm your email address, then sign in.');
+          setAuthFlow('signin');
+        }
+      } else {
+        const { data, error } = await supabase.auth.signInWithPassword({
+          email: email.trim(),
+          password,
+        });
+        if (error) throw error;
+        if (data?.user) {
+          sound.playComplete();
+          onClose?.();
+        }
+      }
+    } catch (err) {
+      sound.playDelete();
+      setAuthError(err?.message || 'Authentication failed. Check your credentials and try again.');
+    } finally {
+      setBusy(false);
+    }
   };
 
-  const handleGoogleOAuth = () => {
+  const handleGoogleOAuth = async () => {
     sound.playClick();
-    const newUser = {
-      id: 'google-usr-' + Math.random().toString(36).substr(2, 6),
-      email: 'user.google@gmail.com',
-      name: 'Google Sync User',
-      isDemo: false,
-      provider: 'google',
-      lastSync: new Date().toLocaleTimeString(),
-    };
-    storage.setUser(newUser);
-    onUpdateUser(newUser);
-    setAuthMode('profile');
+    setAuthError('');
+    setAuthNotice('');
+    if (!supabase) {
+      setAuthError('Supabase is not configured. Check VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const { error } = await signInWithGoogle();
+      if (error) throw error;
+    } catch (err) {
+      setBusy(false);
+      setAuthError(err?.message || 'Unable to start Google OAuth sign-in.');
+    }
   };
 
-  const handleResetToDemo = () => {
+  const handleSignOutClick = async () => {
     sound.playClick();
-    const demoUser = {
-      id: 'demo-user-retro',
-      email: 'operator@kairo.app',
-      name: 'KAIRO Operator',
-      isDemo: true,
-      lastSync: new Date().toLocaleTimeString(),
-    };
-    storage.setUser(demoUser);
-    onUpdateUser(demoUser);
-    storage.resetToDemo();
+    setBusy(true);
+    setAuthError('');
+    try {
+      await signOut();
+      const guestUser = storage.getUser();
+      onUpdateUser?.(guestUser);
+      setAuthMode('login');
+      setAuthNotice('Signed out cleanly. Switched to read-only guest demo mode.');
+    } catch (err) {
+      setAuthError(err?.message || 'Sign out failed.');
+    } finally {
+      setBusy(false);
+    }
   };
 
   const copySqlSchema = () => {
@@ -83,7 +141,7 @@ CREATE TABLE IF NOT EXISTS public.tasks (
   };
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} maxWidth="max-w-lg">
+    <Modal isOpen={isOpen} onClose={onClose} maxWidth="max-w-lg" fullScreenMobile>
       <RetroWindow title="ACCOUNT & CLOUD SYNC" subtitle="KAIRO AUTH" onClose={onClose} icon="🔒">
         <div className="space-y-4 font-mono text-xs">
           <div className="flex items-center justify-between gap-2 pb-2 border-b border-[var(--kairo-border-subtle)]">
@@ -93,61 +151,82 @@ CREATE TABLE IF NOT EXISTS public.tasks (
               value={authMode}
               onChange={setAuthMode}
               items={[
+                { id: 'login', label: isAuthenticated ? 'Switch / OAuth' : 'Sign In' },
                 { id: 'profile', label: 'Account Status' },
-                { id: 'login', label: 'Sign In' },
               ]}
             />
           </div>
+
+          {promptReason && !isAuthenticated && (
+            <div
+              role="alert"
+              className="border border-[var(--kairo-border-strong)] bg-[#F3701E]/15 text-[var(--kairo-fg)] rounded-[var(--kairo-radius)] p-2.5 flex items-start gap-2"
+            >
+              <ShieldAlert className="w-4 h-4 text-[#F3701E] shrink-0 mt-0.5" />
+              <div>
+                <div className="font-bold">Sign in required to {promptReason}</div>
+                <div className="text-[11px] text-[var(--kairo-muted)] mt-0.5">
+                  Guests can explore KAIRO&apos;s sample workspace in read-only mode. Sign in to create, edit, upload, sync, or run AI tools.
+                </div>
+              </div>
+            </div>
+          )}
+
+          {authError && (
+            <div
+              role="alert"
+              className="border border-[var(--kairo-danger)] bg-[#FDECEC] text-[var(--kairo-danger)] rounded-[var(--kairo-radius)] p-2.5 text-[11px] font-semibold"
+            >
+              {authError}
+            </div>
+          )}
+
+          {authNotice && (
+            <div
+              role="status"
+              className="border border-[var(--kairo-border-strong)] bg-[var(--kairo-elevated)] text-[var(--kairo-fg)] rounded-[var(--kairo-radius)] p-2.5 text-[11px]"
+            >
+              {authNotice}
+            </div>
+          )}
 
           {authMode === 'profile' && (
             <div className="space-y-3">
               <div className="border border-[var(--kairo-border-subtle)] rounded-[var(--kairo-radius)] p-3 bg-[var(--kairo-elevated)] space-y-2.5">
                 <div className="flex items-center justify-between border-b border-[var(--kairo-border-subtle)] pb-1.5">
-                  <span className="font-pixel text-[11px] font-bold">OPERATOR PROFILE</span>
-                  <span className="px-2 py-0.5 bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)] rounded-[2px] text-[10px] font-bold">
-                    {user.isDemo ? 'DEMO SESSION' : 'AUTHENTICATED'}
+                  <span className="font-pixel text-[11px] font-bold">ACCOUNT PROFILE</span>
+                  <span
+                    className={`px-2 py-0.5 rounded-[2px] text-[10px] font-bold ${
+                      isAuthenticated
+                        ? 'bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)]'
+                        : 'bg-[#F3701E] text-[#1B1B1B]'
+                    }`}
+                  >
+                    {isAuthenticated ? 'AUTHENTICATED' : 'GUEST READ-ONLY'}
                   </span>
                 </div>
 
                 <div className="grid grid-cols-2 gap-2.5 text-xs">
                   <div>
                     <span className="text-[var(--kairo-muted)] block text-[10px]">NAME</span>
-                    <strong>{user.name}</strong>
+                    <strong>{user?.name || 'Guest (Read-Only Demo)'}</strong>
                   </div>
                   <div>
                     <span className="text-[var(--kairo-muted)] block text-[10px]">EMAIL</span>
-                    <strong className="truncate block">{user.email}</strong>
+                    <strong className="truncate block">{user?.email || 'Not signed in'}</strong>
                   </div>
                   <div>
-                    <span className="text-[var(--kairo-muted)] block text-[10px]">MULTI-TAB SYNC</span>
+                    <span className="text-[var(--kairo-muted)] block text-[10px]">CLOUD SYNC</span>
                     <span className="flex items-center gap-1 font-semibold">
-                      <CheckCircle2 className="w-3.5 h-3.5 text-[var(--kairo-primary)]" /> Active
+                      <CheckCircle2 className="w-3.5 h-3.5 text-[var(--kairo-primary)]" />{' '}
+                      {isAuthenticated ? 'Active (RLS Isolated)' : 'Sign in required'}
                     </span>
                   </div>
                   <div>
                     <span className="text-[var(--kairo-muted)] block text-[10px]">SUPABASE</span>
                     <span className="font-semibold">
-                      {supabaseEnv.connected ? 'Connected (.env)' : 'Local Offline'}
+                      {supabaseEnv.connected ? 'Connected' : 'Not Configured'}
                     </span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="border border-[var(--kairo-border-subtle)] rounded-[var(--kairo-radius)] p-3 bg-[var(--kairo-elevated)] space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <span className="font-pixel text-[10px] font-bold">ENV BACKEND (.env)</span>
-                  <span className="px-1.5 py-0.5 text-[10px] border border-[var(--kairo-border-subtle)] rounded-[2px]">
-                    {supabaseEnv.connected ? 'ACTIVE' : 'NOT SET'}
-                  </span>
-                </div>
-                <div className="text-[11px] space-y-1 text-[var(--kairo-muted)]">
-                  <div className="flex justify-between">
-                    <span>VITE_SUPABASE_URL:</span>
-                    <span>{supabaseEnv.hasUrl ? 'Configured' : 'Not set'}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>VITE_SUPABASE_ANON_KEY:</span>
-                    <span>{supabaseEnv.hasKey ? 'Configured' : 'Not set'}</span>
                   </div>
                 </div>
               </div>
@@ -159,16 +238,26 @@ CREATE TABLE IF NOT EXISTS public.tasks (
                 </RetroButton>
 
                 <div className="flex items-center gap-2">
-                  <RetroButton variant="secondary" size="sm" onClick={handleResetToDemo}>
-                    Reset Demo
-                  </RetroButton>
-                  <RetroButton
-                    variant="primary"
-                    size="sm"
-                    onClick={() => setAuthMode('login')}
-                  >
-                    Switch Account
-                  </RetroButton>
+                  {isAuthenticated ? (
+                    <RetroButton
+                      variant="secondary"
+                      size="sm"
+                      disabled={busy}
+                      onClick={handleSignOutClick}
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                      <span>Sign Out</span>
+                    </RetroButton>
+                  ) : (
+                    <RetroButton
+                      variant="accent"
+                      size="sm"
+                      onClick={() => setAuthMode('login')}
+                    >
+                      <LogIn className="w-3.5 h-3.5" />
+                      <span>Sign In</span>
+                    </RetroButton>
+                  )}
                 </div>
               </div>
             </div>
@@ -177,41 +266,44 @@ CREATE TABLE IF NOT EXISTS public.tasks (
           {authMode === 'login' && (
             <div className="space-y-3">
               <RetroButton
-                variant="secondary"
+                variant="primary"
                 size="md"
+                disabled={busy || !supabaseEnv.connected}
                 onClick={handleGoogleOAuth}
                 className="w-full"
               >
                 <span className="font-pixel text-xs">G</span>
-                <span>Continue with Google Demo Profile</span>
+                <span>Continue with Google</span>
               </RetroButton>
 
               <div className="flex items-center gap-2 text-[10px] text-[var(--kairo-muted)]">
                 <div className="flex-1 border-t border-[var(--kairo-border-subtle)]" />
-                <span>OR LOCAL OPERATOR SIGN IN</span>
+                <span>OR EMAIL &amp; PASSWORD</span>
                 <div className="flex-1 border-t border-[var(--kairo-border-subtle)]" />
               </div>
 
-              <form onSubmit={handleLoginSubmit} className="space-y-2.5">
-                <div>
-                  <label className="block font-semibold mb-1 text-[11px]">Name (optional)</label>
-                  <input
-                    type="text"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder="KAIRO Operator"
-                    className="w-full border border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] p-2 bg-[var(--kairo-elevated)] text-[var(--kairo-fg)]"
-                  />
-                </div>
+              <form onSubmit={handlePasswordSubmit} className="space-y-2.5">
+                {authFlow === 'signup' && (
+                  <div>
+                    <label className="block font-semibold mb-1 text-[11px]">Display Name</label>
+                    <input
+                      type="text"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder="Student Name"
+                      className="w-full min-h-[40px] md:min-h-0 border border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] p-2 bg-[var(--kairo-elevated)] text-[var(--kairo-fg)]"
+                    />
+                  </div>
+                )}
                 <div>
                   <label className="block font-semibold mb-1 text-[11px]">Email Address</label>
                   <input
                     type="email"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="operator@kairo.app"
+                    placeholder="you@example.com"
                     required
-                    className="w-full border border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] p-2 bg-[var(--kairo-elevated)] text-[var(--kairo-fg)]"
+                    className="w-full min-h-[40px] md:min-h-0 border border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] p-2 bg-[var(--kairo-elevated)] text-[var(--kairo-fg)]"
                   />
                 </div>
                 <div>
@@ -220,15 +312,42 @@ CREATE TABLE IF NOT EXISTS public.tasks (
                     type="password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder="••••••••••••"
+                    placeholder="Minimum 6 characters"
+                    minLength={6}
                     required
-                    className="w-full border border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] p-2 bg-[var(--kairo-elevated)] text-[var(--kairo-fg)]"
+                    className="w-full min-h-[40px] md:min-h-0 border border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] p-2 bg-[var(--kairo-elevated)] text-[var(--kairo-fg)]"
                   />
                 </div>
-                <RetroButton type="submit" variant="accent" size="md" className="w-full">
-                  Sign In to KAIRO
+                <RetroButton
+                  type="submit"
+                  variant="accent"
+                  size="md"
+                  disabled={busy || !supabaseEnv.connected}
+                  className="w-full"
+                >
+                  {busy
+                    ? 'Authenticating…'
+                    : authFlow === 'signup'
+                      ? 'Create Account'
+                      : 'Sign In to KAIRO'}
                 </RetroButton>
               </form>
+
+              <div className="flex items-center justify-between text-[11px] pt-1">
+                <span className="text-[var(--kairo-muted)]">
+                  {authFlow === 'signin' ? 'New to KAIRO?' : 'Already have an account?'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthFlow((curr) => (curr === 'signin' ? 'signup' : 'signin'));
+                    setAuthError('');
+                  }}
+                  className="underline font-semibold text-[var(--kairo-fg)] cursor-pointer"
+                >
+                  {authFlow === 'signin' ? 'Create an account' : 'Sign in instead'}
+                </button>
+              </div>
             </div>
           )}
         </div>

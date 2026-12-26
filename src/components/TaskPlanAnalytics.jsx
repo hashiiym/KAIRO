@@ -3,6 +3,8 @@ import { Sparkles, CheckCircle2, Clock, AlertTriangle } from 'lucide-react';
 import ProgressBar from './ui/ProgressBar';
 import RetroButton from './ui/RetroButton';
 import { computePlanAnalytics } from '../utils/taskScheduling';
+import { supabase } from '../utils/storage';
+import { requireAuthenticatedUser } from '../utils/authGuard';
 
 function PlannedVsActualChart({ weeklySeries = [], totalTasks = 0 }) {
   if (weeklySeries.length === 0 || totalTasks === 0) {
@@ -234,6 +236,13 @@ export default function TaskPlanAnalytics({ plan, planTasks = [] }) {
 
   const handleRequestAiInsights = async () => {
     if (aiLoading) return;
+    let accessToken = '';
+    try {
+      const auth = await requireAuthenticatedUser(supabase, 'request AI plan insights');
+      accessToken = auth.accessToken;
+    } catch {
+      return;
+    }
     setAiLoading(true);
     setAiError('');
     try {
@@ -249,7 +258,10 @@ export default function TaskPlanAnalytics({ plan, planTasks = [] }) {
 
       const res = await fetch('/api/chat', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${accessToken}`,
+        },
         body: JSON.stringify({
           userMessage: prompt,
           contextData: '',

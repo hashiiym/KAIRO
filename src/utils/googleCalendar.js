@@ -1,5 +1,7 @@
 // Google Calendar API integration & mock calendar sync provider
 // Initialized using Vite environment variables (VITE_GOOGLE_CLIENT_ID, VITE_GOOGLE_API_KEY)
+import { storage, supabase } from './storage.js';
+import { emitAuthPrompt } from './authGuard.js';
 
 const GCAL_PREF_KEY = 'retrocal_gcal_pref';
 const GCAL_EVENTS_KEY = 'retrocal_gcal_events';
@@ -82,6 +84,11 @@ class GoogleCalendarManager {
   }
 
   init() {
+    if (!storage.currentUserId) {
+      this.events = generateSampleGoogleEvents();
+      this.enabled = true;
+      return;
+    }
     try {
       const pref = localStorage.getItem(GCAL_PREF_KEY);
       if (pref) {
@@ -94,10 +101,16 @@ class GoogleCalendarManager {
         this.events = JSON.parse(savedEvts);
       } else {
         this.events = generateSampleGoogleEvents();
-        localStorage.setItem(GCAL_EVENTS_KEY, JSON.stringify(this.events));
       }
-    } catch (e) {
+    } catch {
       this.events = generateSampleGoogleEvents();
+    }
+  }
+
+  requireGCalAuth(actionLabel = 'update calendar settings') {
+    if (!supabase || !storage.currentUserId) {
+      emitAuthPrompt(actionLabel);
+      throw new Error(`Sign in required to ${actionLabel}.`);
     }
   }
 
@@ -140,10 +153,12 @@ class GoogleCalendarManager {
   }
 
   toggleEnabled() {
+    this.requireGCalAuth('change calendar overlay settings');
     this.savePref({ enabled: !this.enabled });
   }
 
   disconnect() {
+    this.requireGCalAuth('disconnect calendar sync');
     this.savePref({ enabled: false });
     this.events = [];
     localStorage.removeItem(GCAL_EVENTS_KEY);
@@ -151,6 +166,7 @@ class GoogleCalendarManager {
   }
 
   connectDemoEvents() {
+    this.requireGCalAuth('load calendar events');
     this.events = generateSampleGoogleEvents();
     localStorage.setItem(GCAL_EVENTS_KEY, JSON.stringify(this.events));
     this.savePref({ enabled: true });
@@ -159,6 +175,7 @@ class GoogleCalendarManager {
 
   // Parse iCalendar (.ics) format for easy real calendar import
   importICS(icsText) {
+    this.requireGCalAuth('import .ics calendar files');
     try {
       const lines = icsText.split(/\r\n|\n|\r/);
       const events = [];
@@ -229,6 +246,11 @@ class GoogleCalendarManager {
 
   // Trigger Google Identity Services (GIS) OAuth popup and sync live events
   requestGoogleAuthAndSync(onSuccess, onError) {
+    if (!supabase || !storage.currentUserId) {
+      emitAuthPrompt('sync Google Calendar');
+      if (onError) onError('Sign in to KAIRO first before syncing Google Calendar.');
+      return;
+    }
     if (!this.clientId) {
       if (onError) onError('Google Client ID is missing. Ensure VITE_GOOGLE_CLIENT_ID is set in .env.');
       return;

@@ -15,9 +15,13 @@ export default function GoogleSyncModal({ isOpen, onClose, onRefresh }) {
 
   const handleToggle = () => {
     sound.playClick();
-    googleCalendar.toggleEnabled();
-    setEnabled(!enabled);
-    onRefresh?.();
+    try {
+      googleCalendar.toggleEnabled();
+      setEnabled(!enabled);
+      onRefresh?.();
+    } catch (err) {
+      setErrorMessage(err?.message || 'Sign in required to change calendar settings.');
+    }
   };
 
   const handleLiveGoogleOAuth = () => {
@@ -44,11 +48,15 @@ export default function GoogleSyncModal({ isOpen, onClose, onRefresh }) {
 
   const handleLoadDemo = () => {
     sound.playClick();
-    googleCalendar.connectDemoEvents();
-    setEnabled(true);
-    setImportStatus('Loaded sample Google Calendar events.');
-    setErrorMessage('');
-    onRefresh?.();
+    try {
+      googleCalendar.connectDemoEvents();
+      setEnabled(true);
+      setImportStatus('Loaded sample Google Calendar events.');
+      setErrorMessage('');
+      onRefresh?.();
+    } catch (err) {
+      setErrorMessage(err?.message || 'Sign in required to modify calendar events.');
+    }
   };
 
   const handleFileUpload = (e) => {
@@ -59,10 +67,14 @@ export default function GoogleSyncModal({ isOpen, onClose, onRefresh }) {
     reader.onload = (evt) => {
       const content = evt.target?.result;
       if (typeof content === 'string') {
-        const count = googleCalendar.importICS(content);
-        setImportStatus(`Imported ${count} events from ${file.name}.`);
-        setErrorMessage('');
-        onRefresh?.();
+        try {
+          const count = googleCalendar.importICS(content);
+          setImportStatus(`Imported ${count} events from ${file.name}.`);
+          setErrorMessage('');
+          onRefresh?.();
+        } catch (err) {
+          setErrorMessage(err?.message || 'Sign in required before importing .ics files.');
+        }
       }
     };
     reader.readAsText(file);

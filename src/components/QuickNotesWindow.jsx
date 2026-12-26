@@ -10,6 +10,8 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { sound } from '../utils/audio';
+import { supabase } from '../utils/storage';
+import { emitAuthPrompt } from '../utils/authGuard';
 import { generateUuid } from '../utils/csv';
 import {
   bumpNoteRevision,
@@ -129,6 +131,11 @@ export default function QuickNotesWindow({
   };
 
   const queueAutoSave = (updatedRecord) => {
+    if (!supabase || !authUserId || authUserId === 'anon') {
+      emitAuthPrompt('save or edit Quick Notes');
+      setSyncState('error');
+      return;
+    }
     setNoteRecord(updatedRecord);
     const rev = bumpNoteRevision(updatedRecord.id);
     setSyncState('saving');
@@ -149,6 +156,10 @@ export default function QuickNotesWindow({
   };
 
   const handleStartNew = () => {
+    if (!supabase || !authUserId || authUserId === 'anon') {
+      emitAuthPrompt('create a new Quick Note');
+      return;
+    }
     sound.playAdd();
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
     const nowIso = new Date().toISOString();

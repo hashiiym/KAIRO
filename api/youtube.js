@@ -1,7 +1,26 @@
-export default async function handler(req, res) {
+export default async function handler(req, res, deps = {}) {
   // Allow only POST requests
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method Not Allowed' });
+  }
+
+  const { verifyAuthenticatedRequest, enforceUserRateAndQuota } = await import('./_authGuard.js');
+  const auth = await verifyAuthenticatedRequest(req, deps);
+  if (!auth.ok) {
+    return res.status(auth.status || 401).json({ error: auth.error, code: 'AUTH_REQUIRED' });
+  }
+
+  const env = deps.env || process.env;
+  const quota = enforceUserRateAndQuota({
+    userId: auth.user.id,
+    bucket: 'youtube',
+    rpmLimit: Number(env.YOUTUBE_USER_RPM_LIMIT) || 20,
+    dailyLimit: Number(env.YOUTUBE_USER_DAILY_LIMIT) || 100,
+    ...(deps.rateStore ? { store: deps.rateStore } : {}),
+  });
+  if (!quota.allowed) {
+    if (quota.retryAfterSec) res.setHeader?.('Retry-After', String(quota.retryAfterSec));
+    return res.status(429).json({ error: quota.error });
   }
 
   try {
@@ -15,8 +34,8 @@ export default async function handler(req, res) {
     }
 
     const { subject, topic } = body || {};
-    const safeSubject = typeof subject === 'string' ? subject.trim() : '';
-    const safeTopic = typeof topic === 'string' ? topic.trim() : '';
+    const safeSubject = typeof subject === 'string' ? subject.trim().slice(0, 120) : '';
+    const safeTopic = typeof topic === 'string' ? topic.trim().slice(0, 160) : '';
 
     if (!safeSubject && !safeTopic) {
       return res.status(400).json({ error: 'Missing subject or topic parameter' });

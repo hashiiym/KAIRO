@@ -1,5 +1,6 @@
 import Groq from 'groq-sdk';
 import { GoogleGenAI } from '@google/genai';
+import { enforceUserRateAndQuota, verifyAuthenticatedRequest } from '../_authGuard.js';
 
 function buildAnalyzeInstruction({ action, timezone, referenceTimestamp }) {
   const todayRef = referenceTimestamp
@@ -75,9 +76,27 @@ async function analyzeWithGroq(systemPrompt, noteEnvelope) {
   return safeParseJson(completion?.choices?.[0]?.message?.content || '{}');
 }
 
-export default async function handler(req, res) {
+export default async function handler(req, res, deps = {}) {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method Not Allowed' });
+  }
+
+  const auth = await verifyAuthenticatedRequest(req, deps);
+  if (!auth.ok) {
+    return res.status(auth.status || 401).json({ error: auth.error, code: 'AUTH_REQUIRED' });
+  }
+
+  const env = deps.env || process.env;
+  const quota = enforceUserRateAndQuota({
+    userId: auth.user.id,
+    bucket: 'notes_analyze',
+    rpmLimit: Number(env.NOTES_USER_RPM_LIMIT) || 10,
+    dailyLimit: Number(env.NOTES_USER_DAILY_LIMIT) || 60,
+    ...(deps.rateStore ? { store: deps.rateStore } : {}),
+  });
+  if (!quota.allowed) {
+    if (quota.retryAfterSec) res.setHeader?.('Retry-After', String(quota.retryAfterSec));
+    return res.status(429).json({ error: quota.error });
   }
 
   try {

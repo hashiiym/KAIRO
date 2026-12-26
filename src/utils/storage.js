@@ -1,5 +1,6 @@
 // Storage, BroadcastChannel multi-device/multi-tab sync, and Supabase integration
 import { createClient } from '@supabase/supabase-js';
+import { AuthRequiredError, emitAuthPrompt, requireAuthenticatedUser } from './authGuard.js';
 
 const STORAGE_KEY = 'retrocal_tasks_v1';
 const USER_KEY = 'retrocal_auth_user';
@@ -148,11 +149,20 @@ export class StorageManager {
 
       // Listen for auth state changes
       this.supabase.auth.onAuthStateChange((event, session) => {
-        this.currentUserId = session?.user?.id || null;
-        if (this.currentUserId) {
-          const userId = this.currentUserId;
-          // Run queries outside Supabase's auth callback.
-          setTimeout(() => this.fetchFromSupabase(userId), 0);
+        const nextUserId = session?.user?.id || null;
+        this.currentUserId = nextUserId;
+        if (nextUserId) {
+          setTimeout(() => this.fetchFromSupabase(nextUserId), 0);
+        } else {
+          // Guest or signed out: never retain previous user's tasks in localStorage
+          try {
+            localStorage.removeItem(STORAGE_KEY);
+            localStorage.removeItem(USER_KEY);
+          } catch {}
+          this.notifyListeners(
+            INITIAL_TASKS.map((t) => ({ ...t, tag: normalizeTag(t.tag) })),
+            false
+          );
         }
       });
 
@@ -223,29 +233,27 @@ export class StorageManager {
     return null;
   }
 
-  // Local storage CRUD
+  // Read-only demo in guest mode; authenticated users read cached/cloud records
   getTasks() {
+    if (!this.currentUserId) {
+      return INITIAL_TASKS.map((t) => ({ ...t, tag: normalizeTag(t.tag) }));
+    }
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved !== null) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) {
-          return parsed.map(t => ({ ...t, tag: normalizeTag(t.tag) }));
+          return parsed.map((t) => ({ ...t, tag: normalizeTag(t.tag) }));
         }
       }
-      // If user is logged in, Supabase is single source of truth - do not merge with sample tasks
-      if (this.currentUserId) {
-        return [];
-      }
-      const initialWithTags = INITIAL_TASKS.map(t => ({ ...t, tag: normalizeTag(t.tag) }));
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(initialWithTags));
-      return initialWithTags;
+      return [];
     } catch {
-      return this.currentUserId ? [] : INITIAL_TASKS.map(t => ({ ...t, tag: normalizeTag(t.tag) }));
+      return [];
     }
   }
 
   saveTasks(tasks) {
+    if (!this.currentUserId) return;
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks));
       this.notifyListeners(tasks, true);
@@ -254,26 +262,24 @@ export class StorageManager {
     }
   }
 
-  async syncAllToSupabase(tasks) {
-    if (!this.supabase) return;
-    try {
-      const { error } = await this.supabase.from('tasks').upsert(tasks);
-      if (error) console.warn('Supabase sync error:', error);
-    } catch (e) {
-      console.warn('Supabase error:', e);
-    }
+  async syncFromCloud() {
+    const userId = this.currentUserId;
+    if (!this.supabase || !userId) return null;
+    return await this.fetchFromSupabase(userId);
   }
 
-  async getTaskWriteUser() {
-    if (!this.supabase) return null;
-    const { data: { session }, error } = await this.supabase.auth.getSession();
-    if (error) throw new Error('Unable to check your sign-in session: ' + error.message);
-    const userId = session?.user?.id || null;
-    if (!userId && this.currentUserId) {
-      throw new Error('Your session expired. Sign in again before saving.');
-    }
-    if (userId) this.currentUserId = userId;
-    return userId;
+  async syncAllToSupabase(tasks) {
+    if (!this.supabase) return;
+    const { user } = await requireAuthenticatedUser(this.supabase, 'sync tasks');
+    const owned = (tasks || []).map((t) => ({ ...t, user_id: user.id }));
+    const { error } = await this.supabase.from('tasks').upsert(owned);
+    if (error) throw new Error('Supabase sync error: ' + error.message);
+  }
+
+  async getTaskWriteUser(actionLabel = 'save or modify tasks') {
+    const { user } = await requireAuthenticatedUser(this.supabase, actionLabel);
+    this.currentUserId = user.id;
+    return user.id;
   }
 
   async addTask(task) {
@@ -363,55 +369,72 @@ export class StorageManager {
   }
 
   async deleteTask(id) {
-    const current = this.getTasks();
-    const updated = current.filter(t => t.id !== id);
-    this.saveTasks(updated);
-
-    if (this.supabase) {
-      try {
-        await this.supabase.from('tasks').delete().eq('id', id);
-      } catch (err) {
-        console.warn('Supabase delete error:', err);
-      }
+    const userId = await this.getTaskWriteUser('delete tasks');
+    this.taskRevision++;
+    if (this.supabase && userId) {
+      const { error } = await this.supabase
+        .from('tasks')
+        .delete()
+        .eq('id', id)
+        .eq('user_id', userId);
+      if (error) throw new Error('Failed to delete task: ' + error.message);
     }
+    this.taskRevision++;
+    const current = this.getTasks();
+    const updated = current.filter((t) => t.id !== id);
+    this.saveTasks(updated);
   }
 
   async clearCompleted() {
+    const userId = await this.getTaskWriteUser('clear completed tasks');
     const current = this.getTasks();
-    const completedIds = current.filter(t => t.completed).map(t => t.id);
-    const updated = current.filter(t => !t.completed);
-    this.saveTasks(updated);
+    const completedIds = current.filter((t) => t.completed).map((t) => t.id);
+    if (completedIds.length === 0) return;
 
-    if (this.supabase && completedIds.length > 0) {
-      try {
-        await this.supabase.from('tasks').delete().in('id', completedIds);
-      } catch (err) {
-        console.warn('Supabase delete completed error:', err);
-      }
+    this.taskRevision++;
+    if (this.supabase && userId) {
+      const { error } = await this.supabase
+        .from('tasks')
+        .delete()
+        .eq('user_id', userId)
+        .in('id', completedIds);
+      if (error) throw new Error('Failed to clear completed tasks: ' + error.message);
     }
+    this.taskRevision++;
+    const updated = current.filter((t) => !t.completed);
+    this.saveTasks(updated);
   }
 
   resetToDemo() {
-    this.saveTasks(INITIAL_TASKS);
+    if (this.currentUserId) {
+      emitAuthPrompt('view demo tasks (sign out first)');
+      throw new AuthRequiredError('Sign out to view the guest read-only demo without altering cloud tasks.');
+    }
+    this.notifyListeners(
+      INITIAL_TASKS.map((t) => ({ ...t, tag: normalizeTag(t.tag) })),
+      false
+    );
   }
 
-  // Auth user state
+  // Auth user state (read-only guest fallback when unauthenticated)
   getUser() {
-    try {
-      const saved = localStorage.getItem(USER_KEY);
-      if (saved) return JSON.parse(saved);
-    } catch {}
+    if (this.currentUserId) {
+      try {
+        const saved = localStorage.getItem(USER_KEY);
+        if (saved) return JSON.parse(saved);
+      } catch {}
+    }
     return {
-      id: 'demo-user-retro',
-      email: 'retro_user@sys6.os',
-      name: 'Retro Operator',
+      id: 'guest-demo',
+      email: 'guest@kairo.demo',
+      name: 'Guest (Read-Only Demo)',
       isDemo: true,
-      lastSync: new Date().toLocaleTimeString(),
+      lastSync: null,
     };
   }
 
   setUser(user) {
-    if (!user) {
+    if (!user || user.isDemo) {
       localStorage.removeItem(USER_KEY);
     } else {
       localStorage.setItem(USER_KEY, JSON.stringify(user));

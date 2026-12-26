@@ -27,6 +27,7 @@ import { emitKaiAchievement } from './utils/kaiBehavior';
 import { INITIAL_SYLLABUS } from './SyllabusDesk';
 import { sound } from './utils/audio';
 import { supabase } from './utils/storage';
+import { getAccessToken, requireAuthenticatedUser } from './utils/authGuard';
 import ProgressBar from './components/ui/ProgressBar';
 import RetroButton from './components/ui/RetroButton';
 import EmptyState from './components/ui/EmptyState';
@@ -403,29 +404,30 @@ export default function CourseDesk({
   }, [activeTopic]);
 
   const persistTopicUpdate = async (topicId, updates) => {
+    let authedUser = null;
+    try {
+      const auth = await requireAuthenticatedUser(supabase, 'save classroom progress or schedule');
+      authedUser = auth.user;
+    } catch (authErr) {
+      showFeedback(authErr?.message || 'Sign in required to update Classroom progress.');
+      return false;
+    }
+
     const prevItem = syllabusItems.find((item) => item.id === topicId);
+    const { error } = await supabase
+      .from('classroom')
+      .update(updates)
+      .eq('id', topicId)
+      .eq('user_id', authedUser.id);
+    if (error) {
+      console.error('Supabase classroom update error:', error);
+      showFeedback(`Cloud sync error: ${error.message}`);
+      return false;
+    }
+
     updateSyllabusItems((prev) =>
       prev.map((item) => (item.id === topicId ? { ...item, ...updates } : item))
     );
-
-    if (supabase) {
-      try {
-        const {
-          data: { user },
-        } = await supabase.auth.getUser();
-        let query = supabase.from('classroom').update(updates).eq('id', topicId);
-        if (user?.id) query = query.eq('user_id', user.id);
-        const { error } = await query;
-        if (error) {
-          console.error('Supabase classroom update error:', error);
-          showFeedback(`Cloud sync warning: ${error.message}`);
-          return false;
-        }
-      } catch (err) {
-        console.error('Failed to update classroom row in Supabase:', err);
-        return false;
-      }
-    }
 
     if (updates?.is_learned === true && !prevItem?.is_learned) {
       const subjectItems = syllabusItems.filter(
@@ -508,9 +510,20 @@ export default function CourseDesk({
 
     const fetchAndCacheVideo = async () => {
       try {
+        const token = await getAccessToken(supabase);
+        if (!token) {
+          if (!cancelled) {
+            setVideoError('Sign in required to fetch YouTube lectures automatically or save custom links.');
+          }
+          return;
+        }
+
         const response = await fetch('/api/youtube', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
           body: JSON.stringify({
             subject: activeTopic.subject,
             topic: activeTopic.topic,
@@ -703,8 +716,13 @@ export default function CourseDesk({
     showFeedback(`Saved custom video (${extractedId})`);
   };
 
-  const handleRetryFetchVideo = () => {
+  const handleRetryFetchVideo = async () => {
     if (!activeTopic) return;
+    try {
+      await requireAuthenticatedUser(supabase, 'fetch lecture videos');
+    } catch {
+      return;
+    }
     sound.playClick();
     setVideoError('');
     fetchingTopicIdsRef.current.delete(activeTopic.id);
@@ -754,6 +772,7 @@ export default function CourseDesk({
 
     setIsScheduling(true);
     try {
+      const { user } = await requireAuthenticatedUser(supabase, 'auto-schedule lectures');
       const assignmentMap = new Map();
       const dateGroups = new Map();
 
@@ -763,6 +782,20 @@ export default function CourseDesk({
         dateGroups.get(dateStr).push(id);
       });
 
+      const results = await Promise.all(
+        Array.from(dateGroups.entries()).map(([dateStr, ids]) =>
+          supabase
+            .from('classroom')
+            .update({ scheduled_date: dateStr })
+            .in('id', ids)
+            .eq('user_id', user.id)
+        )
+      );
+      const firstErr = results.find((r) => r.error)?.error;
+      if (firstErr) {
+        throw new Error(firstErr.message);
+      }
+
       updateSyllabusItems((prev) =>
         prev.map((item) =>
           assignmentMap.has(item.id)
@@ -770,21 +803,6 @@ export default function CourseDesk({
             : item
         )
       );
-
-      if (supabase) {
-        const {
-          data: { user },
-        } = await supabase.auth.getUser();
-        const results = await Promise.all(
-          Array.from(dateGroups.entries()).map(([dateStr, ids]) => {
-            let query = supabase.from('classroom').update({ scheduled_date: dateStr }).in('id', ids);
-            if (user?.id) query = query.eq('user_id', user.id);
-            return query;
-          })
-        );
-        const firstErr = results.find((r) => r.error)?.error;
-        if (firstErr) console.error('Supabase auto-schedule batch error:', firstErr);
-      }
 
       sound.playComplete();
       setShowAutoScheduler(false);
@@ -801,30 +819,33 @@ export default function CourseDesk({
 
   const handleClearSubjectSchedule = async () => {
     if (!activeCourse) return;
+    let user = null;
+    try {
+      const auth = await requireAuthenticatedUser(supabase, 'clear lecture schedule');
+      user = auth.user;
+    } catch {
+      return;
+    }
+
     sound.playDelete();
     const subjectIds = activeCourse.topics.map((t) => t.id);
     const idSet = new Set(subjectIds);
 
+    if (subjectIds.length > 0) {
+      const { error } = await supabase
+        .from('classroom')
+        .update({ scheduled_date: null })
+        .in('id', subjectIds)
+        .eq('user_id', user.id);
+      if (error) {
+        showFeedback(`Cloud sync error: ${error.message}`);
+        return;
+      }
+    }
+
     updateSyllabusItems((prev) =>
       prev.map((item) => (idSet.has(item.id) ? { ...item, scheduled_date: null } : item))
     );
-
-    if (supabase && subjectIds.length > 0) {
-      try {
-        const {
-          data: { user },
-        } = await supabase.auth.getUser();
-        let query = supabase
-          .from('classroom')
-          .update({ scheduled_date: null })
-          .in('id', subjectIds);
-        if (user?.id) query = query.eq('user_id', user.id);
-        const { error } = await query;
-        if (error) console.error('Supabase clear schedule error:', error);
-      } catch (err) {
-        console.error('Clear schedule error:', err);
-      }
-    }
 
     setShowAutoScheduler(false);
     showFeedback(`Cleared scheduled dates for ${activeCourse.subject}`);

@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { supabase, storage, normalizeTag } from './storage.js';
 import { sound } from './audio.js';
+import { emitAuthPrompt } from './authGuard.js';
 import {
   CLIENT_MAX_PDF_PAGES,
   extractPdfPageRange,
@@ -514,10 +515,44 @@ export function useSharedKairoChat({
     setMessages(createInitialMessages(mode));
   }, [mode]);
 
+  const getAuthToken = async () => {
+    if (!supabase) return null;
+    try {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      return session?.access_token || null;
+    } catch {
+      return null;
+    }
+  };
+
+  const requireSignedInToken = useCallback(
+    async (actionLabel = 'use KAIRO AI') => {
+      if (!supabase || !authUserId || authUserId === 'anon') {
+        emitAuthPrompt(actionLabel);
+        return null;
+      }
+      const token = await getAuthToken();
+      if (!token) {
+        emitAuthPrompt(actionLabel);
+        return null;
+      }
+      return token;
+    },
+    [authUserId]
+  );
+
   const sendMessage = useCallback(
     async (rawText, { simulateState = '' } = {}) => {
       const prompt = String(rawText || '').trim();
       if (!prompt || inFlightRef.current) return;
+
+      const verifiedToken = await requireSignedInToken('ask KAIRO AI or Skill Coach');
+      if (!verifiedToken) {
+        setError('Sign in required to send prompts to KAIRO AI.');
+        return;
+      }
 
       // Natural-language multi-day learning plan routing (Skill Coach mode -> structured editable plan preview)
       if (
@@ -590,15 +625,7 @@ export function useSharedKairoChat({
           queryText: prompt,
         });
 
-        let accessToken = null;
-        if (supabase) {
-          try {
-            const {
-              data: { session },
-            } = await supabase.auth.getSession();
-            accessToken = session?.access_token || null;
-          } catch {}
-        }
+        const accessToken = verifiedToken;
 
         if (mode === 'coach') {
           const headers = { 'Content-Type': 'application/json' };
@@ -653,7 +680,10 @@ export function useSharedKairoChat({
           // General KAIRO AI (Gemini / Groq failover; tool calls become confirmation proposals)
           const res = await fetch('/api/chat', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+              ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+            },
             body: JSON.stringify({
               messages: historyTurns,
               contextData: ctx.compressedContext,
@@ -662,6 +692,7 @@ export function useSharedKairoChat({
           });
           const data = await res.json().catch(() => ({}));
           if (!res.ok) {
+            if (res.status === 401) emitAuthPrompt('use KAIRO AI');
             throw new Error(data.error || `AI request failed (${res.status})`);
           }
 
@@ -722,38 +753,38 @@ export function useSharedKairoChat({
   );
 
   // ── Phase 2 Document Intelligence Actions ──────────────────────────────────
-  const getAuthToken = async () => {
-    if (!supabase) return null;
-    try {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      return session?.access_token || null;
-    } catch {
-      return null;
-    }
-  };
-
-  const selectPdfAttachment = useCallback(async (file) => {
-    if (!file) return;
-    setDocJobState((prev) => ({ ...prev, error: '', stage: 'idle', progressPct: 0 }));
-    const info = await inspectPdfFile(file);
-    if (!info.valid) {
-      setAttachedPdf(null);
-      setDocJobState((prev) => ({ ...prev, stage: 'error', error: info.error }));
-      return;
-    }
-    setAttachedPdf({
-      file,
-      filename: info.filename,
-      fileSize: info.sizeBytes,
-      pageCount: info.pageCount,
-      startPage: info.defaultStartPage,
-      endPage: info.defaultEndPage,
-      needsPageSelection: info.needsPageSelection,
-    });
-    sound.playClick?.();
-  }, []);
+  const selectPdfAttachment = useCallback(
+    async (file) => {
+      if (!file) return;
+      const token = await requireSignedInToken('attach and extract syllabus PDFs');
+      if (!token) {
+        setDocJobState((prev) => ({
+          ...prev,
+          stage: 'error',
+          error: 'Sign in required before attaching or uploading syllabus PDFs.',
+        }));
+        return;
+      }
+      setDocJobState((prev) => ({ ...prev, error: '', stage: 'idle', progressPct: 0 }));
+      const info = await inspectPdfFile(file);
+      if (!info.valid) {
+        setAttachedPdf(null);
+        setDocJobState((prev) => ({ ...prev, stage: 'error', error: info.error }));
+        return;
+      }
+      setAttachedPdf({
+        file,
+        filename: info.filename,
+        fileSize: info.sizeBytes,
+        pageCount: info.pageCount,
+        startPage: info.defaultStartPage,
+        endPage: info.defaultEndPage,
+        needsPageSelection: info.needsPageSelection,
+      });
+      sound.playClick?.();
+    },
+    [requireSignedInToken]
+  );
 
   const updatePdfPageRange = useCallback((startPage, endPage) => {
     setAttachedPdf((prev) => {
@@ -1302,6 +1333,14 @@ export function useSharedKairoChat({
         return { ok: false, error: 'Transcription already in progress.' };
       }
 
+      const token = await requireSignedInToken('transcribe voice questions');
+      if (!token) {
+        const msg = 'Sign in required before recording or transcribing voice questions.';
+        setVoiceState((prev) => ({ ...prev, status: 'error', error: msg }));
+        setKaiState('error');
+        return { ok: false, error: msg };
+      }
+
       voiceReqCounterRef.current += 1;
       const reqId = `stt_${Date.now()}_${voiceReqCounterRef.current}`;
 
@@ -1314,7 +1353,6 @@ export function useSharedKairoChat({
       setKaiState('transcribing');
 
       try {
-        const token = await getAuthToken();
         const form = new FormData();
         const ext = String(mimeType || '').includes('mp4')
           ? 'mp4'
@@ -1405,6 +1443,10 @@ export function useSharedKairoChat({
   const generatePracticeQuiz = useCallback(
     async ({ topic = '', questionCount = 3 } = {}) => {
       if (inFlightRef.current) return { ok: false, error: 'Request already in progress.' };
+      const token = await requireSignedInToken('generate practice quizzes');
+      if (!token) {
+        return { ok: false, error: 'Sign in required to generate AI practice quizzes.' };
+      }
       inFlightRef.current = true;
       setIsLoading(true);
       setKaiState('thinking');
@@ -1519,10 +1561,13 @@ export function useSharedKairoChat({
 
   const submitQuizAttempt = useCallback(
     async ({ messageId, quiz, answers }) => {
+      const token = await requireSignedInToken('evaluate quiz answers');
+      if (!token) {
+        return { ok: false, error: 'Sign in required to submit quizzes.' };
+      }
       const reqId = `eval_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       setKaiState('thinking');
       try {
-        const token = await getAuthToken();
         const res = await fetch('/api/skill-coach', {
           method: 'POST',
           headers: {
@@ -1630,6 +1675,10 @@ export function useSharedKairoChat({
       replaceMessageId = null,
     } = {}) => {
       if (inFlightRef.current) return { ok: false, error: 'Request already in progress.' };
+      const token = await requireSignedInToken('generate personalized learning plans');
+      if (!token) {
+        return { ok: false, error: 'Sign in required to generate personalized learning plans.' };
+      }
       const cleanGoal = String(
         goalPrompt || learningProfile.objective || learningProfile.subject || ''
       ).trim();

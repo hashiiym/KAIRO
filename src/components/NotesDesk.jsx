@@ -21,6 +21,8 @@ import EmptyState from './ui/EmptyState';
 import Modal from './ui/Modal';
 import EchoDevicesPanel, { IS_ECHO_ENABLED } from './EchoDevicesPanel';
 import { sound } from '../utils/audio';
+import { supabase } from '../utils/storage';
+import { requireAuthenticatedUser } from '../utils/authGuard';
 import { generateUuid } from '../utils/csv';
 import {
   NOTE_CATEGORIES,
@@ -198,6 +200,14 @@ export default function NotesDesk({
   };
 
   const handleCreateNewNote = async () => {
+    try {
+      await requireAuthenticatedUser(supabase, 'create notes');
+    } catch (err) {
+      setSyncState('error');
+      setSyncMessage(err?.message || 'Sign in required to create notes.');
+      return;
+    }
+
     sound.playAdd();
     const nowIso = new Date().toISOString();
     const freshNote = {
@@ -227,6 +237,13 @@ export default function NotesDesk({
   };
 
   const handleImmediatePatch = async (note, patch) => {
+    try {
+      await requireAuthenticatedUser(supabase, 'edit notes');
+    } catch (err) {
+      setSyncState('error');
+      setSyncMessage(err?.message || 'Sign in required to edit notes.');
+      return;
+    }
     const rev = bumpNoteRevision(note.id);
     const optimistic = { ...note, ...patch, updated_at: new Date().toISOString() };
     setNotes((prev) => prev.map((n) => (n.id === note.id ? optimistic : n)));
@@ -240,6 +257,13 @@ export default function NotesDesk({
   };
 
   const handleDelete = async (note) => {
+    try {
+      await requireAuthenticatedUser(supabase, 'delete notes');
+    } catch (err) {
+      setSyncState('error');
+      setSyncMessage(err?.message || 'Sign in required to delete notes.');
+      return;
+    }
     if (!window.confirm(`Delete "${note.title || 'Untitled Note'}"?`)) return;
     sound.playDelete();
     await deleteNoteById(note.id);
@@ -256,6 +280,13 @@ export default function NotesDesk({
 
   const handleOpenAiExtract = async (action = 'tasks') => {
     if (!activeNote) return;
+    let accessToken = '';
+    try {
+      const auth = await requireAuthenticatedUser(supabase, 'analyze notes with AI');
+      accessToken = auth.accessToken;
+    } catch {
+      return;
+    }
     setAiModalOpen(true);
     setAiLoading(true);
     setAiError('');
@@ -270,7 +301,10 @@ export default function NotesDesk({
           : 'UTC';
       const res = await fetch('/api/notes/analyze', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${accessToken}`,
+        },
         body: JSON.stringify({
           title: draftTitle,
           content: draftContent,

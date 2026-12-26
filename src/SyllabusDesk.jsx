@@ -16,6 +16,7 @@ import confetti from 'canvas-confetti';
 import RetroWindow from './components/RetroWindow';
 import { sound } from './utils/audio';
 import { supabase } from './utils/storage';
+import { requireAuthenticatedUser } from './utils/authGuard';
 import ProgressBar from './components/ui/ProgressBar';
 import RetroButton from './components/ui/RetroButton';
 import DropdownMenu from './components/ui/DropdownMenu';
@@ -227,7 +228,7 @@ export default function SyllabusDesk({
             setIsLoading(false);
             return;
           }
-        } catch {}
+        } catch { }
       }
 
       updateLocalAndState(INITIAL_SYLLABUS);
@@ -265,7 +266,7 @@ export default function SyllabusDesk({
           if (!externalModuleNotes) setInternalModuleNotes([]);
           try {
             localStorage.removeItem(LOCAL_STORAGE_KEY);
-          } catch {}
+          } catch { }
         }
         fetchSyllabus();
         if (!externalModuleNotes) {
@@ -293,7 +294,26 @@ export default function SyllabusDesk({
   }, [isOpen, embedded, onClose]);
 
   const handleToggleLearned = async (item) => {
+    let authedUser = null;
+    try {
+      const auth = await requireAuthenticatedUser(supabase, 'update syllabus progress');
+      authedUser = auth.user;
+    } catch (err) {
+      setErrorMessage(err?.message || 'Sign in required to save syllabus progress.');
+      return;
+    }
+
     const nextLearned = !item.is_learned;
+    const { error } = await supabase
+      .from('syllabus')
+      .update({ is_learned: nextLearned })
+      .eq('id', item.id)
+      .eq('user_id', authedUser.id);
+    if (error) {
+      setErrorMessage(`Supabase update failed: ${error.message}`);
+      return;
+    }
+
     if (nextLearned) {
       sound.playComplete();
       if (item.is_revised) {
@@ -312,18 +332,29 @@ export default function SyllabusDesk({
     updateLocalAndState((prev) =>
       prev.map((s) => (s.id === item.id ? { ...s, is_learned: nextLearned } : s))
     );
-
-    if (supabase) {
-      try {
-        await supabase.from('syllabus').update({ is_learned: nextLearned }).eq('id', item.id);
-      } catch (err) {
-        console.error('Supabase syllabus update error:', err);
-      }
-    }
   };
 
   const handleToggleRevised = async (item) => {
+    let authedUser = null;
+    try {
+      const auth = await requireAuthenticatedUser(supabase, 'update syllabus revision status');
+      authedUser = auth.user;
+    } catch (err) {
+      setErrorMessage(err?.message || 'Sign in required to save syllabus revisions.');
+      return;
+    }
+
     const nextRevised = !item.is_revised;
+    const { error } = await supabase
+      .from('syllabus')
+      .update({ is_revised: nextRevised })
+      .eq('id', item.id)
+      .eq('user_id', authedUser.id);
+    if (error) {
+      setErrorMessage(`Supabase update failed: ${error.message}`);
+      return;
+    }
+
     if (nextRevised) {
       sound.playComplete();
       if (item.is_learned) {
@@ -342,14 +373,6 @@ export default function SyllabusDesk({
     updateLocalAndState((prev) =>
       prev.map((s) => (s.id === item.id ? { ...s, is_revised: nextRevised } : s))
     );
-
-    if (supabase) {
-      try {
-        await supabase.from('syllabus').update({ is_revised: nextRevised }).eq('id', item.id);
-      } catch (err) {
-        console.error('Supabase syllabus update error:', err);
-      }
-    }
   };
 
   const handleSetScheduledDate = async (item, rawDate) => {
@@ -378,17 +401,27 @@ export default function SyllabusDesk({
 
   const handleDeleteTopic = async (id, e) => {
     if (e) e.stopPropagation();
+    let authedUser = null;
+    try {
+      const auth = await requireAuthenticatedUser(supabase, 'delete syllabus topics');
+      authedUser = auth.user;
+    } catch (err) {
+      setErrorMessage(err?.message || 'Sign in required to delete syllabus topics.');
+      return;
+    }
+
     sound.playDelete();
+    const { error } = await supabase
+      .from('syllabus')
+      .delete()
+      .eq('id', id)
+      .eq('user_id', authedUser.id);
+    if (error) {
+      setErrorMessage(`Supabase syllabus delete error: ${error.message}`);
+      return;
+    }
 
     updateLocalAndState((prev) => prev.filter((s) => s.id !== id));
-
-    if (supabase) {
-      try {
-        await supabase.from('syllabus').delete().eq('id', id);
-      } catch (err) {
-        console.error('Supabase syllabus delete error:', err);
-      }
-    }
   };
 
   const handleCsvImport = async (e) => {
@@ -446,22 +479,18 @@ export default function SyllabusDesk({
       0
     );
 
-    let user = authUser;
-    if (supabase) {
-      const {
-        data: { user: freshUser },
-        error: userError,
-      } = await supabase.auth.getUser();
-      if (userError && userError.name !== 'AuthSessionMissingError') {
-        setErrorMessage(`Authentication error: ${userError.message}`);
-        return;
-      }
-      user = freshUser || null;
+    let user = null;
+    try {
+      const auth = await requireAuthenticatedUser(supabase, 'add syllabus topics');
+      user = auth.user;
+    } catch (authErr) {
+      setErrorMessage(authErr?.message || 'Sign in required before adding syllabus topics.');
+      return;
     }
 
     const newRecord = {
       id: generateUuid(),
-      user_id: user?.id || null,
+      user_id: user.id,
       subject: (newSubject.trim() || 'GENERAL STUDIES').toUpperCase(),
       module_name: newModule.trim() || 'Module 1: Core Concepts',
       topic: newTopic.trim(),
@@ -472,13 +501,11 @@ export default function SyllabusDesk({
       video_id: null,
     };
 
-    if (supabase && user?.id) {
-      const { error: insertError } = await supabase.from('syllabus').insert([newRecord]);
-      if (insertError) {
-        console.error('Supabase topic insert error:', insertError);
-        setErrorMessage(`Supabase topic insert failed: ${insertError.message}`);
-        return;
-      }
+    const { error: insertError } = await supabase.from('syllabus').insert([newRecord]);
+    if (insertError) {
+      console.error('Supabase topic insert error:', insertError);
+      setErrorMessage(`Supabase topic insert failed: ${insertError.message}`);
+      return;
     }
 
     updateLocalAndState([...currentItems, newRecord]);
@@ -640,8 +667,14 @@ Database Systems,Module 1: Normalization,Lossless Decomposition and Dependency P
     return true;
   };
 
-  const handleWipeSyllabus = () => {
+  const handleWipeSyllabus = async () => {
     setErrorMessage('');
+    try {
+      await requireAuthenticatedUser(supabase, 'wipe syllabus records');
+    } catch (err) {
+      setErrorMessage(err?.message || 'Sign in required to wipe syllabus.');
+      return;
+    }
     setIsWipeConfirmOpen(true);
   };
 
@@ -745,11 +778,14 @@ Database Systems,Module 1: Normalization,Lossless Decomposition and Dependency P
               <>
                 <button
                   type="button"
-                  onClick={() => {
+                  onClick={async () => {
                     close();
                     setErrorMessage('');
                     setFeedbackMessage('');
-                    setImportDropTarget('syllabus_csv');
+                    try {
+                      await requireAuthenticatedUser(supabase, 'import syllabus CSV');
+                      setImportDropTarget('syllabus_csv');
+                    } catch { }
                   }}
                   className="w-full text-left px-3 py-1.5 hover:bg-[var(--kairo-primary)] hover:text-[var(--kairo-primary-fg)] flex items-center gap-2 cursor-pointer"
                 >
@@ -758,11 +794,14 @@ Database Systems,Module 1: Normalization,Lossless Decomposition and Dependency P
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
+                  onClick={async () => {
                     close();
                     setErrorMessage('');
                     setFeedbackMessage('');
-                    setImportDropTarget('module_notes_csv');
+                    try {
+                      await requireAuthenticatedUser(supabase, 'import module notes CSV');
+                      setImportDropTarget('module_notes_csv');
+                    } catch { }
                   }}
                   className="w-full text-left px-3 py-1.5 hover:bg-[var(--kairo-primary)] hover:text-[var(--kairo-primary-fg)] flex items-center gap-2 cursor-pointer"
                 >
@@ -953,11 +992,10 @@ Database Systems,Module 1: Normalization,Lossless Decomposition and Dependency P
                   sound.playClick();
                   setFilterMode(f.id);
                 }}
-                className={`px-2.5 py-1 text-[11px] font-semibold border rounded-[var(--kairo-radius)] cursor-pointer transition-colors duration-150 ${
-                  filterMode === f.id
+                className={`px-2.5 py-1 text-[11px] font-semibold border rounded-[var(--kairo-radius)] cursor-pointer transition-colors duration-150 ${filterMode === f.id
                     ? 'bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)] border-[var(--kairo-border-strong)]'
                     : 'bg-[var(--kairo-surface)] text-[var(--kairo-fg)] border-[var(--kairo-border-subtle)] hover:border-[var(--kairo-border-strong)]'
-                }`}
+                  }`}
               >
                 {f.label}
               </button>
@@ -1193,9 +1231,8 @@ Database Systems,Module 1: Normalization,Lossless Decomposition and Dependency P
                                   return (
                                     <div
                                       key={item.id || idx}
-                                      className={`px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs font-mono ${
-                                        isMastered ? 'opacity-75' : 'hover:bg-[var(--kairo-surface)]'
-                                      }`}
+                                      className={`px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs font-mono ${isMastered ? 'opacity-75' : 'hover:bg-[var(--kairo-surface)]'
+                                        }`}
                                     >
                                       <div className="flex items-start gap-2 flex-1 min-w-0">
                                         <span className="text-[var(--kairo-muted)] text-[11px] mt-0.5 shrink-0">
@@ -1203,11 +1240,10 @@ Database Systems,Module 1: Normalization,Lossless Decomposition and Dependency P
                                         </span>
                                         <div className="min-w-0 flex-1">
                                           <span
-                                            className={`break-words ${
-                                              isMastered
+                                            className={`break-words ${isMastered
                                                 ? 'line-through text-[var(--kairo-muted)]'
                                                 : 'text-[var(--kairo-fg)] font-medium'
-                                            }`}
+                                              }`}
                                           >
                                             {item.topic}
                                           </span>
@@ -1238,11 +1274,10 @@ Database Systems,Module 1: Normalization,Lossless Decomposition and Dependency P
                                         <button
                                           type="button"
                                           onClick={() => handleToggleLearned(item)}
-                                          className={`px-2 py-0.5 h-6 border rounded-[var(--kairo-radius)] text-[10px] font-semibold cursor-pointer transition-colors duration-150 ${
-                                            item.is_learned
+                                          className={`px-2 py-0.5 h-6 border rounded-[var(--kairo-radius)] text-[10px] font-semibold cursor-pointer transition-colors duration-150 ${item.is_learned
                                               ? 'bg-[var(--kairo-primary)] text-[var(--kairo-primary-fg)] border-[var(--kairo-border-strong)]'
                                               : 'bg-[var(--kairo-surface)] text-[var(--kairo-fg)] border-[var(--kairo-border-subtle)] hover:border-[var(--kairo-border-strong)]'
-                                          }`}
+                                            }`}
                                           title={
                                             item.is_learned ? 'Mark unlearned' : 'Mark learned'
                                           }
@@ -1254,11 +1289,10 @@ Database Systems,Module 1: Normalization,Lossless Decomposition and Dependency P
                                         <button
                                           type="button"
                                           onClick={() => handleToggleRevised(item)}
-                                          className={`px-2 py-0.5 h-6 border rounded-[var(--kairo-radius)] text-[10px] font-semibold cursor-pointer transition-colors duration-150 ${
-                                            item.is_revised
+                                          className={`px-2 py-0.5 h-6 border rounded-[var(--kairo-radius)] text-[10px] font-semibold cursor-pointer transition-colors duration-150 ${item.is_revised
                                               ? 'bg-[var(--kairo-accent)] text-[var(--kairo-accent-fg)] border-[var(--kairo-border-strong)]'
                                               : 'bg-[var(--kairo-surface)] text-[var(--kairo-fg)] border-[var(--kairo-border-subtle)] hover:border-[var(--kairo-border-strong)]'
-                                          }`}
+                                            }`}
                                           title={
                                             item.is_revised ? 'Mark unrevised' : 'Mark revised'
                                           }

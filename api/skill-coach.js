@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
-import { getServiceSupabase, extractBearerToken } from './echo/_shared.js';
+import { getServiceSupabase } from './echo/_shared.js';
+import { enforceUserRateAndQuota, verifyAuthenticatedRequest } from './_authGuard.js';
 import { getSharedBudgetManager } from './sarvam/_budget.js';
 import {
   generateMockLearningPlanCompletion,
@@ -133,13 +134,13 @@ export default async function handler(req, res, deps = {}) {
     });
   }
 
-  // 1. Authenticate caller from verified Supabase session (never trust browser userId)
-  const authFn = deps.resolveUserFn || ((r) => resolveSessionUser(r, adminClient));
-  const sessionUser = await authFn(req);
+  // 1. Authenticate caller strictly from verified Supabase session
+  const auth = await verifyAuthenticatedRequest(req, { ...deps, adminClient });
+  const sessionUser = auth.ok ? auth.user : null;
 
   const allowGuestMock =
     isMockMode &&
-    String(env.SARVAM_ENABLE_GUEST_MOCK ?? 'true').trim().toLowerCase() !== 'false' &&
+    String(env.SARVAM_ENABLE_GUEST_MOCK ?? 'false').trim().toLowerCase() === 'true' &&
     String(body.simulateState || '').toLowerCase() !== 'auth_error';
 
   if (!sessionUser?.id && !allowGuestMock) {
@@ -149,13 +150,33 @@ export default async function handler(req, res, deps = {}) {
       provider: 'sarvam',
       model: env.SARVAM_CHAT_MODEL || DEFAULT_SARVAM_MODEL,
       mode: isMockMode ? 'mock' : 'live',
-      error: isMockMode
-        ? '[MOCK] Authentication required to access Skill Coach.'
-        : 'Sign in required before calling live Sarvam AI.',
+      error: auth.error || 'Authentication required. Sign in before accessing KAIRO Skill Coach.',
     });
   }
 
   const effectiveUserId = sessionUser?.id || 'mock-guest-local';
+
+  // Enforce per-user RPM and daily request limit even in mock mode (abuse protection)
+  if (String(body.simulateState || '').toLowerCase() !== 'rate_limit') {
+    const quota = enforceUserRateAndQuota({
+      userId: effectiveUserId,
+      bucket: 'skill_coach',
+      rpmLimit: Number(env.SARVAM_USER_RPM_LIMIT) || 12,
+      dailyLimit: Number(env.SARVAM_USER_DAILY_CREDITS) || 60,
+      ...(deps.rateStore ? { store: deps.rateStore } : {}),
+    });
+    if (!quota.allowed) {
+      if (quota.retryAfterSec) res.setHeader?.('Retry-After', String(quota.retryAfterSec));
+      return res.status(429).json({
+        requestId,
+        status: 'rate_limited',
+        provider: 'sarvam',
+        model: env.SARVAM_CHAT_MODEL || DEFAULT_SARVAM_MODEL,
+        mode: isMockMode ? 'mock' : 'live',
+        error: quota.error,
+      });
+    }
+  }
 
   // Optional idempotent action recording endpoint (`intent: 'record_action'`)
   if (body.intent === 'record_action') {

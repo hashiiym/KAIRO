@@ -22,6 +22,7 @@ import { loadKaiPreferences, saveKaiPreferences } from './utils/kaiPreferences';
 import { emitKaiAchievement } from './utils/kaiBehavior';
 import RetroButton from './components/ui/RetroButton';
 import { storage, supabase } from './utils/storage';
+import { AUTH_REQUIRED_EVENT, requireAuthenticatedUser } from './utils/authGuard';
 import { notifications } from './utils/notifications';
 import { googleCalendar } from './utils/googleCalendar';
 import { sound } from './utils/audio';
@@ -173,6 +174,7 @@ export default function App() {
   const [modalDefaultTime, setModalDefaultTime] = useState('10:00');
   const [taskSeries, setTaskSeries] = useState(() => readCachedTaskSeries('anon'));
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
+  const [authPromptReason, setAuthPromptReason] = useState('');
   const [isGoogleSyncModalOpen, setIsGoogleSyncModalOpen] = useState(false);
   const [isApiGuideModalOpen, setIsApiGuideModalOpen] = useState(false);
   const [isHelpModalOpen, setIsHelpModalOpen] = useState(false);
@@ -428,20 +430,58 @@ export default function App() {
     window.addEventListener('retrocal_classroom_updated', handleClassroomUpdated);
     window.addEventListener(MODULE_NOTES_UPDATED_EVENT, handleModuleNotesUpdated);
 
+    const handleAuthRequiredEvt = (e) => {
+      setAuthPromptReason(e?.detail?.actionLabel || 'continue');
+      setIsAuthModalOpen(true);
+    };
+    window.addEventListener(AUTH_REQUIRED_EVENT, handleAuthRequiredEvt);
+
     let authSubscription = null;
     if (supabase) {
+      supabase.auth.getSession().then(({ data: { session } }) => {
+        if (session?.user?.id) {
+          setUser({
+            id: session.user.id,
+            email: session.user.email,
+            name:
+              session.user.user_metadata?.full_name ||
+              session.user.email?.split('@')[0] ||
+              'KAIRO Operator',
+            isDemo: false,
+            lastSync: new Date().toLocaleTimeString(),
+          });
+        }
+      });
+
       const { data } = supabase.auth.onAuthStateChange((event, session) => {
         if (event === 'SIGNED_OUT' || !session?.user?.id) {
           setSupabaseUserId('anon');
+          setUser({
+            id: 'guest-demo',
+            email: 'guest@kairo.demo',
+            name: 'Guest (Read-Only Demo)',
+            isDemo: true,
+            lastSync: null,
+          });
           clearLocalModuleNotesCache();
           setModuleNotes([]);
-          setTaskSeries(readCachedTaskSeries('anon'));
+          setTaskSeries([]);
           try {
             localStorage.removeItem('retrocal_syllabus_v1');
             localStorage.removeItem('retrocal_classroom_v1');
           } catch {}
         } else {
           setSupabaseUserId(session.user.id);
+          setUser({
+            id: session.user.id,
+            email: session.user.email,
+            name:
+              session.user.user_metadata?.full_name ||
+              session.user.email?.split('@')[0] ||
+              'KAIRO Operator',
+            isDemo: false,
+            lastSync: new Date().toLocaleTimeString(),
+          });
         }
         setIsSupabaseAuthReady(true);
         loadAllCurriculum();
@@ -457,6 +497,7 @@ export default function App() {
       window.removeEventListener('retrocal_syllabus_updated', handleSyllabusUpdated);
       window.removeEventListener('retrocal_classroom_updated', handleClassroomUpdated);
       window.removeEventListener(MODULE_NOTES_UPDATED_EVENT, handleModuleNotesUpdated);
+      window.removeEventListener(AUTH_REQUIRED_EVENT, handleAuthRequiredEvt);
       authSubscription?.unsubscribe();
     };
   }, []);
@@ -602,66 +643,99 @@ export default function App() {
       }
       return saved;
     } catch (error) {
-      window.alert(error.message || 'Unable to save task changes.');
+      if (error?.code !== 'AUTH_REQUIRED') {
+        window.alert(error.message || 'Unable to save task changes.');
+      }
       return false;
     }
   };
-  const handleDeleteTask = (id) => storage.deleteTask(id);
+
+  const gateGuestAction = async (actionLabel, callback) => {
+    try {
+      await requireAuthenticatedUser(supabase, actionLabel);
+      return await callback?.();
+    } catch {
+      return false;
+    }
+  };
+
+  const handleDeleteTask = async (id) => {
+    try {
+      await storage.deleteTask(id);
+    } catch (err) {
+      if (err?.code !== 'AUTH_REQUIRED') {
+        setGlobalStatusBanner({ isError: true, message: err?.message || 'Unable to delete task.' });
+      }
+    }
+  };
+
   const handleClearCompleted = () => {
-    const completedCount = tasks.filter((t) => t.completed).length;
-    if (completedCount === 0) return;
-    setDestructiveDialog({
-      title: 'CLEAR COMPLETED TASKS',
-      description: `Remove ${completedCount} completed task${completedCount === 1 ? '' : 's'} from Task Desk permanently?`,
-      backupCategories: ['tasks'],
-      confirmButtonLabel: `Clear ${completedCount} Completed`,
-      onConfirmDelete: async () => {
-        await storage.clearCompleted();
-        setGlobalStatusBanner(`Cleared ${completedCount} completed tasks.`);
-        setTimeout(() => setGlobalStatusBanner(''), 4000);
-        return true;
-      },
+    gateGuestAction('clear completed tasks', () => {
+      const completedCount = tasks.filter((t) => t.completed).length;
+      if (completedCount === 0) return;
+      setDestructiveDialog({
+        title: 'CLEAR COMPLETED TASKS',
+        description: `Remove ${completedCount} completed task${completedCount === 1 ? '' : 's'} from Task Desk permanently?`,
+        backupCategories: ['tasks'],
+        confirmButtonLabel: `Clear ${completedCount} Completed`,
+        onConfirmDelete: async () => {
+          await storage.clearCompleted();
+          setGlobalStatusBanner(`Cleared ${completedCount} completed tasks.`);
+          setTimeout(() => setGlobalStatusBanner(''), 4000);
+          return true;
+        },
+      });
     });
   };
   const handleImportTasks = (newTasks) => storage.addTasks(newTasks);
 
   const handleOpenEditTask = (task) => {
-    setTaskModalPrefill(null);
-    setEditingTask(task);
-    setIsTaskModalOpen(true);
+    gateGuestAction('edit tasks', () => {
+      setTaskModalPrefill(null);
+      setEditingTask(task);
+      setIsTaskModalOpen(true);
+    });
   };
 
   const handleOpenNewTask = () => {
     sound.playClick();
-    setTaskModalPrefill(null);
-    setEditingTask(null);
-    setModalDefaultTime('10:00');
-    setIsTaskModalOpen(true);
+    gateGuestAction('create tasks', () => {
+      setTaskModalPrefill(null);
+      setEditingTask(null);
+      setModalDefaultTime('10:00');
+      setIsTaskModalOpen(true);
+    });
   };
 
   const handleOpenNewPlan = () => {
     sound.playClick();
-    setEditingTask(null);
-    setModalDefaultTime('10:00');
-    setTaskModalPrefill({ initialMode: 'sequence' });
-    setIsTaskModalOpen(true);
+    gateGuestAction('create sequential study plans', () => {
+      setEditingTask(null);
+      setModalDefaultTime('10:00');
+      setTaskModalPrefill({ initialMode: 'sequence' });
+      setIsTaskModalOpen(true);
+    });
   };
 
   const handleQuickAddTaskOnDate = (dateStr, timeStr = '10:00') => {
-    setSelectedDate(dateStr);
-    setModalDefaultTime(timeStr);
-    setTaskModalPrefill(null);
-    setEditingTask(null);
-    setIsTaskModalOpen(true);
+    gateGuestAction('schedule tasks on calendar', () => {
+      setSelectedDate(dateStr);
+      setModalDefaultTime(timeStr);
+      setTaskModalPrefill(null);
+      setEditingTask(null);
+      setIsTaskModalOpen(true);
+    });
   };
 
   const handleConvertNoteToTask = (noteRecord) => {
     if (!noteRecord) return;
     sound.playClick();
-    setEditingTask(null);
-    setModalDefaultTime('10:00');
-    setTaskModalPrefill(buildTaskPrefillFromNote(noteRecord));
-    setIsTaskModalOpen(true);
+    gateGuestAction('convert notes to tasks', () => {
+      setEditingTask(null);
+      setModalDefaultTime('10:00');
+      setTaskModalPrefill(buildTaskPrefillFromNote(noteRecord));
+      setIsTaskModalOpen(true);
+    });
   };
 
   const handleCreateExtractedTasks = async (extractedItems = [], sourceNote = null, asPlan = false) => {
@@ -770,20 +844,22 @@ export default function App() {
   }, []);
 
   const handleGlobalWipeTasks = () => {
-    setDestructiveDialog({
-      title: 'WIPE ALL TASKS',
-      description:
-        'Permanently delete every task in Task Desk from cloud storage and this browser? Existing plans will lose their linked tasks.',
-      backupCategories: ['tasks', 'taskSeries'],
-      confirmButtonLabel: 'Wipe All Tasks',
-      onConfirmDelete: async () => {
-        const wiped = await wipeAllUserTasks({ skipConfirm: true });
-        if (!wiped) return false;
-        setTasks([]);
-        setGlobalStatusBanner('All tasks wiped.');
-        setTimeout(() => setGlobalStatusBanner(''), 5000);
-        return true;
-      },
+    gateGuestAction('wipe tasks', () => {
+      setDestructiveDialog({
+        title: 'WIPE ALL TASKS',
+        description:
+          'Permanently delete every task in Task Desk from cloud storage and this browser? Existing plans will lose their linked tasks.',
+        backupCategories: ['tasks', 'taskSeries'],
+        confirmButtonLabel: 'Wipe All Tasks',
+        onConfirmDelete: async () => {
+          const wiped = await wipeAllUserTasks({ skipConfirm: true });
+          if (!wiped) return false;
+          setTasks([]);
+          setGlobalStatusBanner('All tasks wiped.');
+          setTimeout(() => setGlobalStatusBanner(''), 5000);
+          return true;
+        },
+      });
     });
   };
 
@@ -934,8 +1010,9 @@ export default function App() {
   };
 
   const backupMeta = readBackupMetadata(supabaseUserId);
+  const isGuestSession = !supabase || !supabaseUserId || supabaseUserId === 'anon';
   const showPeriodicBackupReminder =
-    !backupReminderDismissed && isBackupReminderDue(backupMeta);
+    !isGuestSession && !backupReminderDismissed && isBackupReminderDue(backupMeta);
 
   const spotify = useSpotify({
     isOpen: isMusicOpen,
@@ -960,16 +1037,21 @@ export default function App() {
         activeMenu={activeMenu}
         setActiveMenu={setActiveMenu}
         onNewTask={handleOpenNewTask}
-        onImportCsv={() => setImportModalTarget('tasks_csv')}
-        onImportSyllabusCsv={() => setImportModalTarget('syllabus_csv')}
-        onImportClassroomCsv={() => setImportModalTarget('classroom_csv')}
+        onImportCsv={() => gateGuestAction('import tasks CSV', () => setImportModalTarget('tasks_csv'))}
+        onImportSyllabusCsv={() => gateGuestAction('import syllabus CSV', () => setImportModalTarget('syllabus_csv'))}
+        onImportClassroomCsv={() => gateGuestAction('import classroom CSV', () => setImportModalTarget('classroom_csv'))}
         onExportJson={handleGlobalExportJson}
-        onOpenBackupModal={(tab = 'backup') => {
-          setBackupModalTab(tab);
-          setIsBackupModalOpen(true);
-        }}
+        onOpenBackupModal={(tab = 'backup') =>
+          gateGuestAction('back up or restore your workspace', () => {
+            setBackupModalTab(tab);
+            setIsBackupModalOpen(true);
+          })
+        }
         onWipeTasks={handleGlobalWipeTasks}
-        onOpenAuth={() => setIsAuthModalOpen(true)}
+        onOpenAuth={() => {
+          setAuthPromptReason('');
+          setIsAuthModalOpen(true);
+        }}
         onOpenGoogleSync={() => setIsGoogleSyncModalOpen(true)}
         onOpenApiGuide={() => setIsApiGuideModalOpen(true)}
         onOpenHelp={() => setIsHelpModalOpen(true)}
@@ -1062,6 +1144,29 @@ export default function App() {
 
       {/* Main Workstation Container */}
       <main className="flex-1 max-w-[1600px] w-full mx-auto p-[var(--kairo-desk-pad)] space-y-[var(--kairo-panel-gap)] min-w-0">
+        {isGuestSession && (
+          <div
+            role="status"
+            data-testid="guest-readonly-banner"
+            className="px-3.5 py-2 border border-[var(--kairo-border-strong)] bg-[var(--kairo-surface)] text-[var(--kairo-fg)] rounded-[var(--kairo-radius)] text-xs font-mono flex flex-wrap items-center justify-between gap-2 shadow-[var(--kairo-shadow-sm)]"
+          >
+            <span>
+              <strong>READ-ONLY DEMO:</strong> Browse sample tasks, calendar, Classroom, and habits freely. Sign in to save changes, upload files, or use KAIRO AI.
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                sound.playClick();
+                setAuthPromptReason('');
+                setIsAuthModalOpen(true);
+              }}
+              className="min-h-[32px] md:min-h-0 px-2.5 py-1 border border-[var(--kairo-border-strong)] bg-[#F3701E] text-[#1B1B1B] font-bold rounded-[var(--kairo-radius)] text-[11px] cursor-pointer shrink-0"
+            >
+              Sign In
+            </button>
+          </div>
+        )}
+
         {showPeriodicBackupReminder && (
           <div
             role="status"
@@ -1318,7 +1423,7 @@ export default function App() {
                     taskSeries={taskSeries}
                     onTaskSeriesChange={setTaskSeries}
                     onNewPlan={handleOpenNewPlan}
-                    onRequestImportCsv={() => setImportModalTarget('tasks_csv')}
+                    onRequestImportCsv={() => gateGuestAction('import tasks CSV', () => setImportModalTarget('tasks_csv'))}
                     onRequestWipeTasks={handleGlobalWipeTasks}
                     authUserId={supabaseUserId}
                     studyTasks={studyTasks}
@@ -1425,7 +1530,7 @@ export default function App() {
               taskSeries={taskSeries}
               onTaskSeriesChange={setTaskSeries}
               onNewPlan={handleOpenNewPlan}
-              onRequestImportCsv={() => setImportModalTarget('tasks_csv')}
+              onRequestImportCsv={() => gateGuestAction('import tasks CSV', () => setImportModalTarget('tasks_csv'))}
               onRequestWipeTasks={handleGlobalWipeTasks}
               authUserId={supabaseUserId}
               studyTasks={studyTasks}
@@ -1609,9 +1714,13 @@ export default function App() {
 
       <AuthModal
         isOpen={isAuthModalOpen}
-        onClose={() => setIsAuthModalOpen(false)}
+        onClose={() => {
+          setIsAuthModalOpen(false);
+          setAuthPromptReason('');
+        }}
         user={user}
         onUpdateUser={setUser}
+        promptReason={authPromptReason}
       />
 
       <GoogleSyncModal

@@ -56,7 +56,7 @@ export async function loadTaskSeries() {
   }
 
   return {
-    series: readCachedTaskSeries('anon'),
+    series: [],
     userId: null,
     cloudSynced: false,
   };
