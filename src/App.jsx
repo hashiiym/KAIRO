@@ -148,6 +148,7 @@ export default function App() {
   // Application State
   const [tasks, setTasks] = useState(() => storage.getTasks());
   const [googleEvents, setGoogleEvents] = useState(() => googleCalendar.getEvents());
+  const [googleSyncStatus, setGoogleSyncStatus] = useState(() => googleCalendar.getStatus());
   const [user, setUser] = useState(() => storage.getUser());
   const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().split('T')[0]);
   const [activeCalendarView, setActiveCalendarView] = useState('month');
@@ -394,9 +395,32 @@ export default function App() {
       setTasks(updatedTasks);
     });
 
-    const unsubGCal = googleCalendar.subscribe((evts) => {
+    const unsubGCal = googleCalendar.subscribe((evts, nextStatus) => {
       setGoogleEvents(evts);
+      if (nextStatus) setGoogleSyncStatus(nextStatus);
     });
+
+    if (typeof window !== 'undefined' && window.location.search) {
+      const qs = new URLSearchParams(window.location.search);
+      const gcalState = qs.get('gcal');
+      const gcalErr = qs.get('gcal_error');
+      if (gcalState === 'connected' || gcalErr) {
+        qs.delete('gcal');
+        qs.delete('gcal_error');
+        const nextUrl = `${window.location.pathname}${qs.toString() ? `?${qs}` : ''}${window.location.hash}`;
+        window.history.replaceState({}, document.title, nextUrl);
+        if (gcalErr) {
+          setGlobalStatusBanner({ isError: true, message: `Google Calendar OAuth: ${gcalErr}` });
+        } else {
+          setGlobalStatusBanner({
+            isError: false,
+            message: 'Google Calendar two-way sync connected & initial sync complete.',
+          });
+          googleCalendar.refreshFromServer();
+          storage.syncFromCloud?.();
+        }
+      }
+    }
 
     const unsubAlerts = notifications.onAlert((alertObj) => {
       setCurrentAlert(alertObj);
@@ -641,6 +665,11 @@ export default function App() {
           major: Boolean(planNowCompleted),
         });
       }
+      if (saved && saved.sync_to_google && ('title' in updates || 'date' in updates || 'time' in updates || 'notes' in updates || 'sync_to_google' in updates)) {
+        googleCalendar.pushTaskChange(saved).catch(() => {});
+      } else if (saved && prevTask?.sync_to_google && updates?.sync_to_google === false) {
+        googleCalendar.deleteTaskFromGoogle(saved).catch(() => {});
+      }
       return saved;
     } catch (error) {
       if (error?.code !== 'AUTH_REQUIRED') {
@@ -660,8 +689,12 @@ export default function App() {
   };
 
   const handleDeleteTask = async (id) => {
+    const victim = tasks.find((t) => t.id === id);
     try {
       await storage.deleteTask(id);
+      if (victim?.sync_to_google) {
+        googleCalendar.deleteTaskFromGoogle(victim).catch(() => {});
+      }
     } catch (err) {
       if (err?.code !== 'AUTH_REQUIRED') {
         setGlobalStatusBanner({ isError: true, message: err?.message || 'Unable to delete task.' });
@@ -794,10 +827,20 @@ export default function App() {
       if (editingTask.series_id && editScope !== 'single') {
         return await applySeriesScopedEdit(editingTask, cleanUpdates, editScope, tasks);
       }
-      return await storage.updateTask(editingTask.id, cleanUpdates);
+      const saved = await storage.updateTask(editingTask.id, cleanUpdates);
+      if (saved?.sync_to_google) {
+        googleCalendar.pushTaskChange(saved).catch(() => {});
+      } else if (editingTask.sync_to_google && saved?.sync_to_google === false) {
+        googleCalendar.deleteTaskFromGoogle(saved).catch(() => {});
+      }
+      return saved;
     }
 
-    return await storage.addTask(cleanUpdates);
+    const added = await storage.addTask(cleanUpdates);
+    if (added?.sync_to_google) {
+      googleCalendar.pushTaskChange(added).catch(() => {});
+    }
+    return added;
   };
 
   const handleGlobalExportJson = () => exportTasksToJson(tasks);
@@ -1490,6 +1533,7 @@ export default function App() {
                   <CalendarDesk
                     tasks={tasks}
                     googleEvents={googleEvents}
+                    googleSyncStatus={googleSyncStatus}
                     classroomItems={classroomItems}
                     syllabusItems={syllabusItems}
                     studyTasks={studyTasks}
@@ -1578,6 +1622,7 @@ export default function App() {
             <CalendarDesk
               tasks={tasks}
               googleEvents={googleEvents}
+                    googleSyncStatus={googleSyncStatus}
               classroomItems={classroomItems}
               syllabusItems={syllabusItems}
               studyTasks={studyTasks}
@@ -1710,6 +1755,7 @@ export default function App() {
         defaultTime={modalDefaultTime}
         existingTasks={tasks}
         prefill={taskModalPrefill}
+        isGoogleConnected={googleSyncStatus?.status === 'connected'}
       />
 
       <AuthModal

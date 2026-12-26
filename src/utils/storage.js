@@ -304,6 +304,7 @@ export class StorageManager {
       notes: t.notes || '',
       reminder: t.reminder || '15m',
       completed: Boolean(t.completed),
+      sync_to_google: Boolean(t.sync_to_google),
       createdAt: t.createdAt || (Date.now() + idx),
       ...(t.series_id ? { series_id: t.series_id } : {}),
       ...(t.sequence_order !== undefined && t.sequence_order !== null
@@ -319,7 +320,13 @@ export class StorageManager {
     let saved = formatted;
     this.taskRevision++;
     if (this.supabase && userId) {
-      const { data, error } = await this.supabase.from('tasks').insert(formatted).select('*');
+      let { data, error } = await this.supabase.from('tasks').insert(formatted).select('*');
+      if (error && /sync_to_google/i.test(error.message || '')) {
+        const legacyFormatted = formatted.map(({ sync_to_google: _s, ...rest }) => rest);
+        const retry = await this.supabase.from('tasks').insert(legacyFormatted).select('*');
+        data = retry.data;
+        error = retry.error;
+      }
       if (error) throw new Error('Task save failed: ' + error.message);
       if (!Array.isArray(data) || data.length !== formatted.length) {
         throw new Error('Could not verify all saved tasks. Check your account before retrying.');

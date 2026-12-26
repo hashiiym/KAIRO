@@ -7,6 +7,10 @@ export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
   const loadedByVite = (globalThis.__KAIRO_VITE_ENV_KEYS__ ||= new Set())
   for (const key of [
+    'GOOGLE_CLIENT_SECRET',
+    'GOOGLE_TOKEN_ENCRYPTION_KEY',
+    'CRON_SECRET',
+    'APP_BASE_URL',
     'GROQ_API_KEY',
     'GEMINI_API_KEY',
     'YOUTUBE_API_KEY',
@@ -54,6 +58,7 @@ export default defineConfig(({ mode }) => {
     '/api/doc-ai/import': '/api/doc-ai/import.js',
     '/api/youtube': '/api/youtube.js',
     '/api/notes/analyze': '/api/notes/analyze.js',
+    '/api/google-calendar': '/api/google-calendar.js',
     '/api/echo/devices': '/api/echo/devices.js',
     '/api/echo/transcribe': '/api/echo/transcribe.js',
   }
