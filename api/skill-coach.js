@@ -622,10 +622,13 @@ export default async function handler(req, res, deps = {}) {
       status: 'completed',
       inputTokens: normalized.usage.inputTokens,
       outputTokens: normalized.usage.outputTokens,
+      errorCode: normalized.errorCode || null,
       usedPersistentDb: reservation.usedPersistentDb,
     });
 
-    return res.status(200).json({
+    // A successful upstream request can still be billed even when it has no answer.
+    // Settle actual token usage above, then return an actionable error to the UI.
+    return res.status(normalized.status === 'error' ? 502 : 200).json({
       ...normalized,
       usage: {
         ...normalized.usage,
