@@ -119,13 +119,38 @@ function normalizeHeaderName(cell) {
 }
 
 /**
+ * Distinguish ordinary task exports from curriculum data before positional
+ * parsing can reinterpret a task title as a subject and its date as a module.
+ * Keep legitimate Subject/Module/Title headers and headerless curricula valid.
+ */
+export function isTaskCsv(rows) {
+  if (!Array.isArray(rows) || rows.length === 0) return false;
+  const headers = rows[0].map(normalizeHeaderName);
+  const hasSubject = headers.some(h => ['subject', 'subjects', 'course', 'course_name', 'subject_name'].includes(h));
+  const hasModule = headers.some(h => ['module', 'modules', 'module_name', 'unit', 'chapter'].includes(h));
+  const hasTopic = headers.some(h => ['topic', 'topics', 'topic_name', 'title', 'lesson'].includes(h));
+  if (hasSubject && hasModule && hasTopic) return false;
+
+  const hasTaskTitle = headers.some(h => ['title', 'description', 'task', 'task_title', 'task_name', 'task_description'].includes(h));
+  const hasTaskFields = headers.some(h => ['date', 'due_date', 'time', 'due_time', 'priority', 'category', 'tag', 'completed', 'is_completed', 'reminder'].includes(h));
+  if (hasTaskTitle && hasTaskFields) return true;
+
+  // Also catch headerless task CSVs in the documented title,date,time layout.
+  return rows.every(row =>
+    row.length >= 3 &&
+    /^\d{4}-\d{2}-\d{2}$/.test(String(row[1] || '').trim()) &&
+    /^\d{1,2}:\d{2}(?::\d{2})?$/.test(String(row[2] || '').trim())
+  );
+}
+
+/**
  * Parses syllabus CSV text into Supabase-ready syllabus record objects.
  * Supports both minimal 3-column CSV (Subject, Module, Topic) and full
  * syllabus schemas with sort_order, is_learned, is_revised, scheduled_date, and video_id.
  */
 export function parseSyllabusCsvRecords(text, { userId = null, startingOrder = 1 } = {}) {
   const rows = parseCsv(text);
-  if (rows.length === 0) return [];
+  if (rows.length === 0 || isTaskCsv(rows)) return [];
 
   const firstHeaders = rows[0].map(normalizeHeaderName);
   const subjectHeaderTokens = new Set(['subject', 'subjects', 'course', 'course_name', 'subject_name']);

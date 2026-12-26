@@ -1,6 +1,7 @@
 import { supabase } from './storage';
 import {
   parseCsv,
+  isTaskCsv,
   parseCsvBoolean,
   parseCsvInt,
   normalizeNullableCsvString,
@@ -27,6 +28,13 @@ export async function importCurriculumCsvText(
   const parsedRows = parseCsv(text);
   if (parsedRows.length === 0) {
     return { ok: false, error: 'CSV file is empty.' };
+  }
+
+  if (isTaskCsv(parsedRows)) {
+    return {
+      ok: false,
+      error: 'This is a task CSV. Use File → Import Tasks CSV to keep tasks out of Syllabus and Classroom.',
+    };
   }
 
   if (!supabase) {
