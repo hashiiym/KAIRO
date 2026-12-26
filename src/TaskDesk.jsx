@@ -16,6 +16,7 @@ import {
 import confetti from 'canvas-confetti';
 import { sound } from './utils/audio';
 import { storage, supabase } from './utils/storage';
+import { requireAuthenticatedUser } from './utils/authGuard';
 import { importTasksCsvFile, exportTasksToJson, wipeAllUserTasks } from './utils/taskActions';
 import ProgressBar from './components/ui/ProgressBar';
 import DropdownMenu from './components/ui/DropdownMenu';
@@ -213,6 +214,13 @@ export default function TaskDesk({
       }
       return;
     }
+
+    try {
+      await requireAuthenticatedUser(supabase, 'update task status');
+    } catch {
+      return;
+    }
+
     if (nextCompleted) {
       sound.playComplete();
       const pendingOthers = tasks.filter((t) => t.id !== task.id && !t.completed);
@@ -234,17 +242,15 @@ export default function TaskDesk({
 
   const handleDelete = async (id, e) => {
     if (e) e.stopPropagation();
+    try {
+      await requireAuthenticatedUser(supabase, 'delete tasks');
+    } catch {
+      return;
+    }
     const confirmed = window.confirm('Delete this task?');
     if (!confirmed) return;
 
     sound.playDelete();
-    if (supabase) {
-      try {
-        await supabase.from('tasks').delete().eq('id', id);
-      } catch (err) {
-        console.error('Supabase delete failed:', err);
-      }
-    }
     onDeleteTask?.(id);
   };
 

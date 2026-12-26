@@ -24,6 +24,7 @@ import HabitModal from './HabitModal';
 import ImportDropModal from './ImportDropModal';
 import { sound } from '../utils/audio';
 import { supabase } from '../utils/storage';
+import { requireAuthenticatedUser } from '../utils/authGuard';
 import { analyzeBackupArchive, executeBackupRestore } from '../utils/backup';
 import {
   HABIT_CATEGORIES,
@@ -232,6 +233,13 @@ export default function HabitDesk({ onClose, authUserId = 'anon' }) {
   };
 
   const handleToggleCell = async (habitId, dateStr) => {
+    try {
+      await requireAuthenticatedUser(supabase, 'track habit check-ins');
+    } catch (err) {
+      setImportStatusBanner(err?.message || 'Sign in required to track habits.');
+      return;
+    }
+
     const key = buildLogKey(habitId, dateStr);
     const currentlyCompleted = analytics.logKeySet.has(key);
     const nextCompleted = !currentlyCompleted;
@@ -250,16 +258,20 @@ export default function HabitDesk({ onClose, authUserId = 'anon' }) {
       return next;
     });
 
-    const saved = await persistHabitLogToggle(habitId, dateStr, nextCompleted);
-    if (saved && nextCompleted) {
-      setLogs((prev) => {
-        const next = [
-          ...prev.filter((l) => buildLogKey(l.habit_id, l.completed_date) !== key),
-          saved,
-        ];
-        cacheHabitsState(habits, next);
-        return next;
-      });
+    try {
+      const saved = await persistHabitLogToggle(habitId, dateStr, nextCompleted);
+      if (saved && nextCompleted) {
+        setLogs((prev) => {
+          const next = [
+            ...prev.filter((l) => buildLogKey(l.habit_id, l.completed_date) !== key),
+            saved,
+          ];
+          cacheHabitsState(habits, next);
+          return next;
+        });
+      }
+    } catch (err) {
+      setImportStatusBanner(err?.message || 'Could not sync habit completion.');
     }
   };
 
@@ -293,12 +305,27 @@ export default function HabitDesk({ onClose, authUserId = 'anon' }) {
     await persistDeleteHabit(habitId);
   };
 
-  const handleLoadSampleHabits = () => {
+  const handleLoadSampleHabits = async () => {
+    try {
+      await requireAuthenticatedUser(supabase, 'load sample habits into your account');
+    } catch (err) {
+      setImportStatusBanner(err?.message || 'Sign in required to save sample habits.');
+      return;
+    }
     sound.playClick();
     const seeded = buildSampleHabitsAndLogs(todayStr);
-    setHabits(seeded.habits);
-    setLogs(seeded.logs);
-    cacheHabitsState(seeded.habits, seeded.logs);
+    try {
+      const created = [];
+      for (const h of seeded.habits) {
+        const res = await persistNewHabit(h, created);
+        created.push(res.habit);
+      }
+      setHabits(created);
+      setLogs([]);
+      cacheHabitsState(created, []);
+    } catch (err) {
+      setImportStatusBanner(err?.message || 'Unable to load sample habits.');
+    }
   };
 
   const handleExportJson = () => {
@@ -410,9 +437,12 @@ export default function HabitDesk({ onClose, authUserId = 'anon' }) {
             <RetroButton
               variant="accent"
               size="xs"
-              onClick={() => {
-                setEditingHabit(null);
-                setIsModalOpen(true);
+              onClick={async () => {
+                try {
+                  await requireAuthenticatedUser(supabase, 'create a new habit');
+                  setEditingHabit(null);
+                  setIsModalOpen(true);
+                } catch {}
               }}
             >
               <Plus className="w-3 h-3" />
@@ -460,10 +490,13 @@ export default function HabitDesk({ onClose, authUserId = 'anon' }) {
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
+                    onClick={async () => {
                       sound.playClick();
                       close();
-                      setIsImportModalOpen(true);
+                      try {
+                        await requireAuthenticatedUser(supabase, 'restore habits backup');
+                        setIsImportModalOpen(true);
+                      } catch {}
                     }}
                     className="w-full text-left px-3 py-1.5 hover:bg-[var(--kairo-primary)] hover:text-[var(--kairo-primary-fg)] flex items-center gap-2 cursor-pointer"
                   >

@@ -204,7 +204,11 @@ test('api/skill-coach generate_quiz and evaluate_quiz run cleanly at 0 credits i
       },
     };
     const resGen = makeMockRes();
-    await skillCoachHandler(reqGen, resGen, { env: mockEnv, budgetManager });
+    await skillCoachHandler(reqGen, resGen, {
+      env: mockEnv,
+      budgetManager,
+      resolveUserFn: async () => ({ id: 'u-p4-mock' }),
+    });
 
     assert.equal(resGen.statusCode, 200);
     assert.equal(resGen.body.mode, 'mock');
@@ -230,7 +234,11 @@ test('api/skill-coach generate_quiz and evaluate_quiz run cleanly at 0 credits i
       },
     };
     const resEval = makeMockRes();
-    await skillCoachHandler(reqEval, resEval, { env: mockEnv, budgetManager });
+    await skillCoachHandler(reqEval, resEval, {
+      env: mockEnv,
+      budgetManager,
+      resolveUserFn: async () => ({ id: 'u-p4-mock' }),
+    });
 
     assert.equal(resEval.statusCode, 200);
     assert.equal(resEval.body.mode, 'mock');

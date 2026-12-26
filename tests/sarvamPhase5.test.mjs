@@ -222,6 +222,7 @@ test('normalizeGeneratedLearningPlan grounds topics safely and refuses invalid o
     {
       env: { SARVAM_ENABLED: 'true', SARVAM_MOCK_MODE: 'true', SARVAM_QUIZ_SECRET: 'test-secret' },
       budgetManager: createBudgetManager(),
+      resolveUserFn: async () => ({ id: 'u-p5-tamper' }),
     }
   );
   assert.equal(resTamper.statusCode, 403);
@@ -257,7 +258,11 @@ test('api/skill-coach generate_learning_plan runs at 0 credits in mock mode and 
       },
     },
     resMock,
-    { env: { SARVAM_ENABLED: 'true', SARVAM_MOCK_MODE: 'true' }, budgetManager }
+    {
+      env: { SARVAM_ENABLED: 'true', SARVAM_MOCK_MODE: 'true' },
+      budgetManager,
+      resolveUserFn: async () => ({ id: 'u-p5-mock' }),
+    }
   );
   assert.equal(resMock.statusCode, 200);
   assert.equal(resMock.body.mode, 'mock');

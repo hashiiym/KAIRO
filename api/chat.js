@@ -1,5 +1,6 @@
 import Groq from 'groq-sdk';
 import { GoogleGenAI, Type } from '@google/genai';
+import { enforceUserRateAndQuota, verifyAuthenticatedRequest } from './_authGuard.js';
 
 function buildSystemPrompt(contextString) {
   const todayStr = new Date().toISOString().split('T')[0];
@@ -255,9 +256,27 @@ async function callGroq({ turns, systemPrompt }) {
   };
 }
 
-export default async function handler(req, res) {
+export default async function handler(req, res, deps = {}) {
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method Not Allowed' });
+  }
+
+  const auth = await verifyAuthenticatedRequest(req, deps);
+  if (!auth.ok) {
+    return res.status(auth.status || 401).json({ error: auth.error, code: 'AUTH_REQUIRED' });
+  }
+
+  const env = deps.env || process.env;
+  const quota = enforceUserRateAndQuota({
+    userId: auth.user.id,
+    bucket: 'legacy_chat',
+    rpmLimit: Number(env.CHAT_USER_RPM_LIMIT) || 15,
+    dailyLimit: Number(env.CHAT_USER_DAILY_LIMIT) || 120,
+    ...(deps.rateStore ? { store: deps.rateStore } : {}),
+  });
+  if (!quota.allowed) {
+    if (quota.retryAfterSec) res.setHeader?.('Retry-After', String(quota.retryAfterSec));
+    return res.status(429).json({ error: quota.error });
   }
 
   try {
@@ -283,9 +302,9 @@ export default async function handler(req, res) {
         role: m?.role === 'assistant' || m?.role === 'model' ? 'assistant' : 'user',
         content:
           typeof m?.content === 'string'
-            ? m.content.trim()
+            ? m.content.trim().slice(0, 4000)
             : typeof m?.text === 'string'
-              ? m.text.trim()
+              ? m.text.trim().slice(0, 4000)
               : '',
       }))
       .filter((m) => m.content.length > 0)
@@ -295,10 +314,11 @@ export default async function handler(req, res) {
       return res.status(400).json({ error: 'Missing conversation messages' });
     }
 
-    const contextString =
+    const rawContext =
       typeof contextData === 'string'
         ? contextData
         : contextData?.compressedPayload || JSON.stringify(contextData || 'NO CONTEXT AVAILABLE');
+    const contextString = String(rawContext || '').slice(0, 3200);
 
     const systemPrompt = buildSystemPrompt(contextString);
 

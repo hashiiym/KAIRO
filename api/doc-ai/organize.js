@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { extractBearerToken, getServiceSupabase } from '../echo/_shared.js';
 import { getSharedBudgetManager } from '../sarvam/_budget.js';
+import { enforceUserRateAndQuota, verifyAuthenticatedRequest } from '../_authGuard.js';
 import { DEFAULT_SARVAM_MODEL } from '../sarvam/_provider.js';
 import {
   buildCurriculumOrgRequest,
@@ -61,17 +62,29 @@ export default async function handler(req, res, deps = {}) {
     });
   }
 
-  const caller = await (deps.resolveUserFn || ((r) => resolveCallerUser(r, adminClient)))(req);
+  const auth = await verifyAuthenticatedRequest(req, { ...deps, adminClient });
+  const caller = auth.ok ? auth.user : null;
   const allowGuestMock =
     isMockMode &&
-    String(env.SARVAM_ENABLE_GUEST_MOCK ?? 'true').trim().toLowerCase() !== 'false';
+    String(env.SARVAM_ENABLE_GUEST_MOCK ?? 'false').trim().toLowerCase() === 'true';
 
   if (!caller?.id && !allowGuestMock) {
     return res.status(401).json({
-      error: 'Sign in required before organizing extracted curriculum with Sarvam 105B.',
+      error: auth.error || 'Authentication required. Sign in before organizing extracted curriculum.',
     });
   }
   const callerId = caller?.id || 'mock-guest-local';
+  const quota = enforceUserRateAndQuota({
+    userId: callerId,
+    bucket: 'doc_ai_organize',
+    rpmLimit: 15,
+    dailyLimit: 60,
+    ...(deps.rateStore ? { store: deps.rateStore } : {}),
+  });
+  if (!quota.allowed) {
+    if (quota.retryAfterSec) res.setHeader?.('Retry-After', String(quota.retryAfterSec));
+    return res.status(429).json({ error: quota.error });
+  }
 
   const body = parseJsonBody(req);
   if (!body || !body.jobId) {

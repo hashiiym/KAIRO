@@ -248,7 +248,7 @@ test('Skill Coach handler enforces authentication on live mode, never substitute
         },
       },
       resErr,
-      { mockMode: true, budgetManager, resolveUserFn: async () => null }
+      { mockMode: true, budgetManager, resolveUserFn: async () => ({ id: 'u1' }) }
     );
     assert.equal(resErr.statusCode, expectedStatus);
   }
@@ -287,9 +287,17 @@ test('Mock generator covers practice questions & task proposals, and legacy /api
   });
   assert.equal(taskMock.choices[0].message.tool_calls[0].function.name, 'propose_task');
 
-  // Legacy /api/chat empty input compatibility check (consumes 0 Gemini/Groq calls)
+  // Legacy /api/chat unauthenticated request -> 401; authenticated empty input -> 400 (0 Gemini/Groq calls)
+  const chatUnauthRes = makeMockRes();
+  await chatHandler({ method: 'POST', body: { messages: [] } }, chatUnauthRes);
+  assert.equal(chatUnauthRes.statusCode, 401);
+
   const chatRes = makeMockRes();
-  await chatHandler({ method: 'POST', body: { messages: [] } }, chatRes);
+  await chatHandler(
+    { method: 'POST', body: { messages: [] } },
+    chatRes,
+    { resolveUserFn: async () => ({ id: 'u1' }) }
+  );
   assert.equal(chatRes.statusCode, 400);
 });
 

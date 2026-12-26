@@ -1,5 +1,6 @@
 import { generateUuid } from './csv.js';
 import { supabase } from './storage.js';
+import { requireAuthenticatedUser } from './authGuard.js';
 
 export const HABITS_STORAGE_KEY = 'retrocal_habits_v1';
 export const HABIT_LOGS_STORAGE_KEY = 'retrocal_habit_logs_v1';
@@ -318,23 +319,19 @@ export async function loadHabitsAndLogs() {
     }
   }
 
-  const local = readLocalHabitsState();
-  if (local) {
-    return { habits: local.habits, logs: local.logs, cloudSynced: false, userId: null };
-  }
-
   const seeded = buildSampleHabitsAndLogs();
-  saveLocalHabitsState(seeded.habits, seeded.logs);
-  return { habits: seeded.habits, logs: seeded.logs, cloudSynced: false, userId: null };
+  return { habits: seeded.habits, logs: seeded.logs, cloudSynced: false, userId: null, readOnlyDemo: true };
 }
 
 export async function persistNewHabit(habitInput, existingHabits = []) {
+  const { user } = await requireAuthenticatedUser(supabase, 'create habits');
   const maxOrder = existingHabits.reduce(
     (max, h) => (typeof h.sort_order === 'number' ? Math.max(max, h.sort_order) : max),
     0
   );
   const record = {
     id: generateUuid(),
+    user_id: user.id,
     name: String(habitInput.name || '').trim(),
     category: String(habitInput.category || 'FOCUS').trim().toUpperCase(),
     target_per_month: Math.max(1, Math.min(31, Number(habitInput.target_per_month) || 25)),
@@ -342,107 +339,79 @@ export async function persistNewHabit(habitInput, existingHabits = []) {
     is_archived: false,
   };
 
-  if (supabase) {
-    try {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-      if (user?.id) {
-        const { data, error } = await supabase
-          .from('habits')
-          .insert([{ ...record, user_id: user.id }])
-          .select();
-        if (!error && Array.isArray(data) && data[0]) {
-          return { habit: data[0], cloudSynced: true };
-        }
-      }
-    } catch {}
+  const { data, error } = await supabase.from('habits').insert([record]).select();
+  if (error || !Array.isArray(data) || !data[0]) {
+    throw new Error(error?.message || 'Unable to save new habit to cloud database.');
   }
-
-  return { habit: record, cloudSynced: false };
+  return { habit: data[0], cloudSynced: true };
 }
 
 export async function persistUpdatedHabit(habitId, updates) {
+  const { user } = await requireAuthenticatedUser(supabase, 'edit habits');
   const cleanUpdates = {
     name: String(updates.name || '').trim(),
     category: String(updates.category || 'FOCUS').trim().toUpperCase(),
     target_per_month: Math.max(1, Math.min(31, Number(updates.target_per_month) || 25)),
   };
 
-  if (supabase) {
-    try {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-      if (user?.id) {
-        await supabase
-          .from('habits')
-          .update(cleanUpdates)
-          .eq('id', habitId)
-          .eq('user_id', user.id);
-      }
-    } catch {}
+  const { error } = await supabase
+    .from('habits')
+    .update(cleanUpdates)
+    .eq('id', habitId)
+    .eq('user_id', user.id);
+  if (error) {
+    throw new Error(error.message || 'Unable to update habit in cloud database.');
   }
-
   return cleanUpdates;
 }
 
 export async function persistDeleteHabit(habitId) {
-  if (supabase) {
-    try {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-      if (user?.id) {
-        await supabase.from('habits').delete().eq('id', habitId).eq('user_id', user.id);
-      }
-    } catch {}
+  const { user } = await requireAuthenticatedUser(supabase, 'delete habits');
+  const { error } = await supabase
+    .from('habits')
+    .delete()
+    .eq('id', habitId)
+    .eq('user_id', user.id);
+  if (error) {
+    throw new Error(error.message || 'Unable to delete habit.');
   }
 }
 
 export async function persistHabitLogToggle(habitId, dateStr, shouldComplete) {
+  const { user } = await requireAuthenticatedUser(supabase, 'track habit check-ins');
   const normalizedDate = String(dateStr).slice(0, 10);
-  if (supabase) {
-    try {
-      const {
-        data: { user },
-      } = await supabase.auth.getUser();
-      if (user?.id) {
-        if (shouldComplete) {
-          const { data } = await supabase
-            .from('habit_logs')
-            .upsert(
-              [
-                {
-                  id: generateUuid(),
-                  user_id: user.id,
-                  habit_id: habitId,
-                  completed_date: normalizedDate,
-                },
-              ],
-              { onConflict: 'user_id,habit_id,completed_date' }
-            )
-            .select();
-          if (Array.isArray(data) && data[0]) return data[0];
-        } else {
-          await supabase
-            .from('habit_logs')
-            .delete()
-            .eq('user_id', user.id)
-            .eq('habit_id', habitId)
-            .eq('completed_date', normalizedDate);
-        }
-      }
-    } catch {}
+
+  if (shouldComplete) {
+    const { data, error } = await supabase
+      .from('habit_logs')
+      .upsert(
+        [
+          {
+            id: generateUuid(),
+            user_id: user.id,
+            habit_id: habitId,
+            completed_date: normalizedDate,
+          },
+        ],
+        { onConflict: 'user_id,habit_id,completed_date' }
+      )
+      .select();
+    if (error || !Array.isArray(data) || !data[0]) {
+      throw new Error(error?.message || 'Unable to save habit completion.');
+    }
+    return data[0];
   }
 
-  return shouldComplete
-    ? {
-        id: `log-${habitId}-${normalizedDate}`,
-        habit_id: habitId,
-        completed_date: normalizedDate,
-      }
-    : null;
+  const { error } = await supabase
+    .from('habit_logs')
+    .delete()
+    .eq('user_id', user.id)
+    .eq('habit_id', habitId)
+    .eq('completed_date', normalizedDate);
+  if (error) {
+    throw new Error(error.message || 'Unable to remove habit completion.');
+  }
+  return null;
 }
 
 export function cacheHabitsState(habits, logs) {

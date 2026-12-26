@@ -1,11 +1,28 @@
 import { generateUuid } from './csv.js';
 import { supabase } from './storage.js';
+import { emitAuthPrompt, requireAuthenticatedUser } from './authGuard.js';
 
 const NOTES_CACHE_PREFIX = 'kairo_notes_v1_';
 const NOTES_DIRTY_PREFIX = 'kairo_notes_dirty_v1_';
 export const NOTES_UPDATED_EVENT = 'kairo_notes_updated';
 
 export const NOTE_CATEGORIES = ['GENERAL', 'STUDY', 'WORK', 'IDEA', 'MEETING', 'ECHO', 'REMINDER'];
+
+export const DEMO_NOTES = [
+  {
+    id: 'demo-note-1',
+    title: 'Welcome to KAIRO Notes Desk (Read-Only Demo)',
+    content:
+      'Sign in to create, edit, pin, archive, or convert notes into Task Desk tasks and study plans.',
+    source: 'manual',
+    category: 'STUDY',
+    tags: ['demo', 'kairo'],
+    is_pinned: true,
+    archived_at: null,
+    created_at: '2026-12-20T09:00:00.000Z',
+    updated_at: '2026-12-20T09:00:00.000Z',
+  },
+];
 
 // Per-note monotonic revision tracker to block out-of-order stale saves
 const noteRevisions = new Map();
@@ -148,19 +165,18 @@ export async function fetchNotesPage({ limit = 100, offset = 0 } = {}) {
     }
   }
 
-  const cached = readCachedNotes(userId || 'anon');
   return {
     ok: true,
-    notes: cached,
+    notes: userId ? readCachedNotes(userId) : DEMO_NOTES,
     userId,
-    hasDirty: Object.keys(dirtyMap).length > 0,
-    offline: !supabase || !userId,
+    hasDirty: userId ? Object.keys(dirtyMap).length > 0 : false,
+    offline: Boolean(supabase && userId),
+    readOnlyDemo: !userId,
   };
 }
 
 export async function saveNoteWithDraftSafety(noteInput, revisionAtStart = null) {
   const userId = await getActiveNotesOwner();
-  const scopeKey = userId || 'anon';
   const nowIso = new Date().toISOString();
 
   const record = {
@@ -182,19 +198,30 @@ export async function saveNoteWithDraftSafety(noteInput, revisionAtStart = null)
     updated_at: nowIso,
   };
 
+  if (!supabase || !userId) {
+    emitAuthPrompt('save or edit notes');
+    return {
+      ok: false,
+      authRequired: true,
+      note: record,
+      error: 'Sign in required to create, edit, or save notes.',
+    };
+  }
+
   // Prevent older async save from clobbering newer edits
   if (revisionAtStart !== null && getNoteRevision(record.id) > revisionAtStart) {
     return { ok: false, stale: true, note: record };
   }
 
+  const scopeKey = userId;
   const isBrowserOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
-  if (!supabase || !userId || isBrowserOffline) {
+  if (isBrowserOffline) {
     markNoteDirtyLocal(scopeKey, record);
     return {
       ok: false,
       offline: true,
       note: { ...record, _pendingSync: true },
-      error: isBrowserOffline ? 'Offline — draft preserved locally.' : 'Local draft saved.',
+      error: 'Offline — authenticated draft kept for cloud sync.',
     };
   }
 
@@ -263,18 +290,16 @@ export async function flushDirtyNotes() {
 }
 
 export async function deleteNoteById(noteId) {
-  const userId = await getActiveNotesOwner();
-  const scopeKey = userId || 'anon';
+  const { user } = await requireAuthenticatedUser(supabase, 'delete notes');
+  const scopeKey = user.id;
 
-  if (supabase && userId) {
-    const { error } = await supabase
-      .from('notes')
-      .delete()
-      .eq('id', noteId)
-      .eq('user_id', userId);
-    if (error) {
-      throw new Error(`Failed to delete note: ${error.message}`);
-    }
+  const { error } = await supabase
+    .from('notes')
+    .delete()
+    .eq('id', noteId)
+    .eq('user_id', scopeKey);
+  if (error) {
+    throw new Error(`Failed to delete note: ${error.message}`);
   }
 
   const dirty = readDirtyNotesMap(scopeKey);

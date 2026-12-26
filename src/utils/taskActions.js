@@ -1,6 +1,7 @@
 import { sound } from './audio';
 import { storage, supabase, normalizeTag } from './storage';
 import { validateFileForImportTarget } from './fileClassification';
+import { requireAuthenticatedUser } from './authGuard';
 
 /**
  * Parses a CSV File object and imports task rows into Supabase + local storage.
@@ -159,6 +160,8 @@ export function exportTasksToJson(tasksList) {
  * Confirms and wipes all tasks from Supabase and local storage.
  */
 export async function wipeAllUserTasks({ skipConfirm = false } = {}) {
+  const { user } = await requireAuthenticatedUser(supabase, 'wipe tasks');
+
   if (!skipConfirm) {
     const confirmed = window.confirm('Wipe all tasks? This action cannot be undone.');
     if (!confirmed) return false;
@@ -166,23 +169,10 @@ export async function wipeAllUserTasks({ skipConfirm = false } = {}) {
 
   sound.playDelete();
 
-  if (supabase) {
-    try {
-      const {
-        data: { session },
-      } = await supabase.auth.getSession();
-      const userId = session?.user?.id;
-      if (userId) {
-        const { error } = await supabase.from('tasks').delete().eq('user_id', userId);
-        if (error) {
-          alert('Failed to wipe tasks from database: ' + error.message);
-          return false;
-        }
-      }
-    } catch {
-      alert('Failed to wipe tasks from database.');
-      return false;
-    }
+  const { error } = await supabase.from('tasks').delete().eq('user_id', user.id);
+  if (error) {
+    alert('Failed to wipe tasks from database: ' + error.message);
+    return false;
   }
 
   storage.saveTasks([]);
