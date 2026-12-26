@@ -19,7 +19,9 @@ import Tabs from './ui/Tabs';
 import Modal from './ui/Modal';
 import RetroWindow from './RetroWindow';
 import TaskPlanAnalytics from './TaskPlanAnalytics';
+import ConfirmDestructiveModal from './ConfirmDestructiveModal';
 import { sound } from '../utils/audio';
+import { supabase } from '../utils/storage';
 import { computePlanAnalytics, previewSmartReschedule } from '../utils/taskScheduling';
 import { buildAdaptivePlanAdjustmentPreview } from '../utils/learningPlanScheduler';
 import {
@@ -32,6 +34,7 @@ import {
 export default function TaskPlansView({
   plans = [],
   tasks = [],
+  authUserId = 'anon',
   onPlansChange,
   onToggleTask,
   onEditTask,
@@ -72,6 +75,7 @@ export default function TaskPlansView({
   const [reschedMissedId, setReschedMissedId] = useState('');
   const [isApplyingResched, setIsApplyingResched] = useState(false);
   const [statusError, setStatusError] = useState('');
+  const [confirmDeletePlanOpen, setConfirmDeletePlanOpen] = useState(false);
 
   const todayStr = new Date().toISOString().split('T')[0];
 
@@ -183,21 +187,24 @@ export default function TaskPlansView({
     }
   };
 
-  const handleDeletePlan = async () => {
-    if (!selectedEntry) return;
-    const confirmed = window.confirm(
-      `Delete "${selectedEntry.plan.name}" and all ${selectedEntry.planTasks.length} linked tasks? This cannot be undone.`
-    );
-    if (!confirmed) return;
+  const executeDeletePlan = async () => {
+    if (!selectedEntry) return false;
     setStatusError('');
     try {
       await deleteTaskSeriesAndTasks(selectedEntry.plan.id, tasks, { deleteTasks: true });
       onPlansChange?.((prev) => (prev || []).filter((p) => p.id !== selectedEntry.plan.id));
       setSelectedPlanId(null);
       sound.playDelete();
+      return true;
     } catch (err) {
       setStatusError(err?.message || 'Failed to delete plan.');
+      return false;
     }
+  };
+
+  const handleDeletePlan = () => {
+    if (!selectedEntry) return;
+    setConfirmDeletePlanOpen(true);
   };
 
   const handleAddMilestone = async (e) => {
@@ -636,6 +643,19 @@ export default function TaskPlansView({
             </div>
           </RetroWindow>
         </Modal>
+
+        <ConfirmDestructiveModal
+          isOpen={confirmDeletePlanOpen}
+          onClose={() => setConfirmDeletePlanOpen(false)}
+          title="DELETE TASK PLAN"
+          description={`Delete "${plan.name}" and all ${selectedEntry.planTasks.length} linked tasks permanently?`}
+          backupCategories={['taskSeries', 'tasks']}
+          supabaseClient={supabase}
+          authUserId={authUserId}
+          localStateSnapshot={{ taskSeries: plans, tasks }}
+          confirmButtonLabel="Delete Plan"
+          onConfirmDelete={executeDeletePlan}
+        />
       </div>
     );
   }

@@ -8,6 +8,7 @@ import {
   BookOpen,
   Tv,
   Download,
+  Archive,
   Database,
   Info,
   Cloud,
@@ -50,6 +51,7 @@ export default function RetroMenuBar({
   onImportSyllabusCsv,
   onImportClassroomCsv,
   onExportJson,
+  onOpenBackupModal,
   onWipeTasks,
   onOpenAuth,
   onOpenGoogleSync,
@@ -350,6 +352,20 @@ export default function RetroMenuBar({
                 >
                   <Download className="w-3.5 h-3.5 shrink-0" />
                   <span>Export JSON</span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    sound.playClick();
+                    closeMenus();
+                    onOpenBackupModal?.('backup');
+                  }}
+                  className="w-full text-left px-3 py-2 hover:bg-[var(--kairo-primary)] hover:text-[var(--kairo-primary-fg)] flex items-center gap-2.5 cursor-pointer"
+                >
+                  <Archive className="w-3.5 h-3.5 shrink-0 text-[var(--kairo-accent)]" />
+                  <span>Backup &amp; Restore…</span>
                 </button>
 
                 <div className="border-t border-[var(--kairo-border-subtle)] my-1" />

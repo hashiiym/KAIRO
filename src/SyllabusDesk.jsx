@@ -21,9 +21,11 @@ import RetroButton from './components/ui/RetroButton';
 import DropdownMenu from './components/ui/DropdownMenu';
 import EmptyState from './components/ui/EmptyState';
 import ModuleNotesButton from './components/ui/ModuleNotesButton';
+import ImportDropModal from './components/ImportDropModal';
+import ConfirmDestructiveModal from './components/ConfirmDestructiveModal';
 import { saveSyllabusSchedule } from './utils/studySchedule';
 import { generateUuid } from './utils/csv';
-import { importCurriculumCsvFile } from './utils/curriculumImport';
+import { importCurriculumCsvText } from './utils/curriculumImport';
 import {
   clearLocalModuleNotesCache,
   deleteModuleNoteInSupabase,
@@ -144,6 +146,8 @@ export default function SyllabusDesk({
   const [collapsedSubjects, setCollapsedSubjects] = useState({});
   const [collapsedModules, setCollapsedModules] = useState({});
   const [showAddForm, setShowAddForm] = useState(false);
+  const [importDropTarget, setImportDropTarget] = useState(null);
+  const [isWipeConfirmOpen, setIsWipeConfirmOpen] = useState(false);
   const [editingNoteKey, setEditingNoteKey] = useState(null);
   const [noteUrlInput, setNoteUrlInput] = useState('');
   const [isSavingNote, setIsSavingNote] = useState(false);
@@ -613,10 +617,7 @@ Database Systems,Module 1: Normalization,Lossless Decomposition and Dependency P
     }
   };
 
-  const handleWipeSyllabus = async () => {
-    const confirmed = window.confirm('Wipe all academic syllabus records? This cannot be undone.');
-    if (!confirmed) return;
-
+  const executeWipeSyllabus = async () => {
     sound.playDelete();
     setErrorMessage('');
 
@@ -628,7 +629,7 @@ Database Systems,Module 1: Normalization,Lossless Decomposition and Dependency P
         const { error } = await supabase.from('syllabus').delete().eq('user_id', user.id);
         if (error) {
           setErrorMessage(`Supabase wipe error: ${error.message}`);
-          return;
+          return false;
         }
       }
     }
@@ -636,6 +637,12 @@ Database Systems,Module 1: Normalization,Lossless Decomposition and Dependency P
     updateLocalAndState([]);
     setFeedbackMessage('All syllabus records wiped.');
     setTimeout(() => setFeedbackMessage(''), 4000);
+    return true;
+  };
+
+  const handleWipeSyllabus = () => {
+    setErrorMessage('');
+    setIsWipeConfirmOpen(true);
   };
 
   const handleRestoreSample = () => {
@@ -740,10 +747,9 @@ Database Systems,Module 1: Normalization,Lossless Decomposition and Dependency P
                   type="button"
                   onClick={() => {
                     close();
-                    if (fileInputRef.current) {
-                      fileInputRef.current.value = '';
-                      fileInputRef.current.click();
-                    }
+                    setErrorMessage('');
+                    setFeedbackMessage('');
+                    setImportDropTarget('syllabus_csv');
                   }}
                   className="w-full text-left px-3 py-1.5 hover:bg-[var(--kairo-primary)] hover:text-[var(--kairo-primary-fg)] flex items-center gap-2 cursor-pointer"
                 >
@@ -754,10 +760,9 @@ Database Systems,Module 1: Normalization,Lossless Decomposition and Dependency P
                   type="button"
                   onClick={() => {
                     close();
-                    if (notesFileInputRef.current) {
-                      notesFileInputRef.current.value = '';
-                      notesFileInputRef.current.click();
-                    }
+                    setErrorMessage('');
+                    setFeedbackMessage('');
+                    setImportDropTarget('module_notes_csv');
                   }}
                   className="w-full text-left px-3 py-1.5 hover:bg-[var(--kairo-primary)] hover:text-[var(--kairo-primary-fg)] flex items-center gap-2 cursor-pointer"
                 >
@@ -1302,6 +1307,76 @@ Database Systems,Module 1: Normalization,Lossless Decomposition and Dependency P
           </div>
         )}
       </div>
+
+      <ImportDropModal
+        isOpen={Boolean(importDropTarget)}
+        onClose={() => setImportDropTarget(null)}
+        target={importDropTarget || 'syllabus_csv'}
+        onSwitchTarget={(nextTarget) => {
+          if (nextTarget === 'syllabus_csv' || nextTarget === 'module_notes_csv') {
+            setImportDropTarget(nextTarget);
+          }
+        }}
+        onDownloadSample={
+          importDropTarget === 'module_notes_csv'
+            ? handleDownloadNotesTemplate
+            : handleDownloadTemplate
+        }
+        onConfirmImport={async ({ text, target }) => {
+          if (target === 'module_notes_csv') {
+            const result = await importModuleNotesCsvText(text, syllabusItemsRef.current || []);
+            if (!result.ok) return result;
+            if (!externalModuleNotes) setInternalModuleNotes(result.notes);
+            if (result.warnings?.length > 0) {
+              setErrorMessage(
+                `Imported ${result.upsertedCount} module notes, with warnings: ${result.warnings.join(' ')}`
+              );
+            } else {
+              setFeedbackMessage(
+                `Synced ${result.upsertedCount} module PDF note${result.upsertedCount === 1 ? '' : 's'} to Supabase.`
+              );
+              setTimeout(() => setFeedbackMessage(''), 6000);
+            }
+            return { ok: true };
+          }
+
+          const current = syllabusItemsRef.current || [];
+          const maxOrder = current.reduce(
+            (max, item) =>
+              typeof item.sort_order === 'number' && Number.isFinite(item.sort_order)
+                ? Math.max(max, item.sort_order)
+                : max,
+            0
+          );
+          const result = await importCurriculumCsvText(text, {
+            tableName: 'syllabus',
+            localStorageKey: LOCAL_STORAGE_KEY,
+            eventName: 'retrocal_syllabus_updated',
+            startingOrder: Math.max(maxOrder + 1, current.length + 1),
+          });
+          if (!result.ok) return result;
+          const nextRows = result.syncedFromCloud ? result.rows : [...current, ...result.rows];
+          updateLocalAndState(nextRows);
+          setFeedbackMessage(
+            `Synced ${result.insertedCount} syllabus topics across ${result.subjectCount} subjects to Supabase.`
+          );
+          setTimeout(() => setFeedbackMessage(''), 6000);
+          return { ok: true };
+        }}
+      />
+
+      <ConfirmDestructiveModal
+        isOpen={isWipeConfirmOpen}
+        onClose={() => setIsWipeConfirmOpen(false)}
+        title="WIPE SYLLABUS"
+        description="Permanently delete every academic topic in your Syllabus checklist? Download a backup first if needed."
+        backupCategories={['syllabus', 'moduleNotes']}
+        supabaseClient={supabase}
+        authUserId={authUser?.id || 'anon'}
+        localStateSnapshot={{ syllabus: syllabusItems, moduleNotes }}
+        confirmButtonLabel="Wipe Syllabus"
+        onConfirmDelete={executeWipeSyllabus}
+      />
     </RetroWindow>
   );
 

@@ -23,6 +23,8 @@ import EmptyState from './components/ui/EmptyState';
 import RetroButton from './components/ui/RetroButton';
 import Tabs from './components/ui/Tabs';
 import TaskPlansView from './components/TaskPlansView';
+import ImportDropModal from './components/ImportDropModal';
+import ConfirmDestructiveModal from './components/ConfirmDestructiveModal';
 
 export const normalizeTag = (t) =>
   t ? (t.startsWith('#') ? t.toUpperCase() : `#${t.toUpperCase()}`) : '#WORK';
@@ -40,6 +42,9 @@ export default function TaskDesk({
   taskSeries = [],
   onTaskSeriesChange,
   onNewPlan,
+  onRequestImportCsv = null,
+  onRequestWipeTasks = null,
+  authUserId = 'anon',
   studyTasks = [],
   onToggleStudyTask,
   onOpenStudyTask,
@@ -96,6 +101,8 @@ export default function TaskDesk({
   const [viewFilter, setViewFilter] = useState('all'); // 'all' | 'today' | 'upcoming' | 'overdue'
   const [showCompleted, setShowCompleted] = useState(false); // Collapsed by default
   const [csvStatusMessage, setCsvStatusMessage] = useState('');
+  const [isImportModalOpen, setIsImportModalOpen] = useState(false);
+  const [isWipeConfirmOpen, setIsWipeConfirmOpen] = useState(false);
   const fileInputRef = useRef(null);
 
   const allAvailableTags = useMemo(() => {
@@ -107,10 +114,11 @@ export default function TaskDesk({
   // Task state comes from the shared storage manager via App props.
   const handleTriggerCsvInput = () => {
     sound.playClick();
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
-      fileInputRef.current.click();
+    if (onRequestImportCsv) {
+      onRequestImportCsv();
+      return;
     }
+    setIsImportModalOpen(true);
   };
 
   const handleFileUpload = (e) => {
@@ -170,14 +178,23 @@ export default function TaskDesk({
     setTimeout(() => setCsvStatusMessage(''), 5000);
   };
 
-  const handleWipeTasks = async () => {
-    const wiped = await wipeAllUserTasks();
-    if (!wiped) return;
+  const handleWipeTasks = () => {
+    if (onRequestWipeTasks) {
+      onRequestWipeTasks();
+      return;
+    }
+    setIsWipeConfirmOpen(true);
+  };
+
+  const executeStandaloneWipeTasks = async () => {
+    const wiped = await wipeAllUserTasks({ skipConfirm: true });
+    if (!wiped) return false;
 
     setTasks([]);
     onImportTasks?.([]);
     setCsvStatusMessage('All tasks wiped.');
     setTimeout(() => setCsvStatusMessage(''), 5000);
+    return true;
   };
 
   const handleToggle = async (task) => {
@@ -474,6 +491,7 @@ export default function TaskDesk({
         <TaskPlansView
           plans={taskSeries}
           tasks={regularTasks}
+          authUserId={authUserId}
           onPlansChange={onTaskSeriesChange}
           onToggleTask={handleToggle}
           onEditTask={editHandler}
@@ -720,6 +738,39 @@ export default function TaskDesk({
       </div>
         </>
       )}
+
+      <ImportDropModal
+        isOpen={isImportModalOpen}
+        onClose={() => setIsImportModalOpen(false)}
+        target="tasks_csv"
+        onConfirmImport={({ file }) =>
+          new Promise((resolve) => {
+            importTasksCsvFile(file, {
+              fallbackTag: selectedTag,
+              onComplete: (newTasks, combined) => {
+                setTasks(combined);
+                setCsvStatusMessage(`Imported ${newTasks.length} tasks (${newTasks[0].tag}).`);
+                setTimeout(() => setCsvStatusMessage(''), 5000);
+                resolve({ ok: true });
+              },
+              onError: (msg, recommendation) => resolve({ ok: false, error: msg, recommendation }),
+            });
+          })
+        }
+      />
+
+      <ConfirmDestructiveModal
+        isOpen={isWipeConfirmOpen}
+        onClose={() => setIsWipeConfirmOpen(false)}
+        title="WIPE ALL TASKS"
+        description="Permanently delete every task in Task Desk? Save a quick backup first if needed."
+        backupCategories={['tasks', 'taskSeries']}
+        supabaseClient={supabase}
+        authUserId={authUserId}
+        localStateSnapshot={{ tasks: regularTasks, taskSeries }}
+        confirmButtonLabel="Wipe All Tasks"
+        onConfirmDelete={executeStandaloneWipeTasks}
+      />
     </div>
   );
 }
