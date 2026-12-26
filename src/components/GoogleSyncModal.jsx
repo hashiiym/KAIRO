@@ -237,9 +237,17 @@ export default function GoogleSyncModal({ isOpen, onClose, onRefresh }) {
                     {c.conflict_payload?.kairo?.date} {c.conflict_payload?.kairo?.time || ''})
                   </div>
                   <div>
-                    <strong>Google:</strong> {c.conflict_payload?.google?.title} (
-                    {c.conflict_payload?.google?.event_date}{' '}
-                    {c.conflict_payload?.google?.start_time || ''})
+                    <strong>Google:</strong>{' '}
+                    {c.conflict_payload?.deletedRemotely ? (
+                      <span className="text-[var(--kairo-danger)] font-semibold">
+                        Deleted on Google Calendar
+                      </span>
+                    ) : (
+                      <>
+                        {c.conflict_payload?.google?.title} ({c.conflict_payload?.google?.event_date}{' '}
+                        {c.conflict_payload?.google?.start_time || ''})
+                      </>
+                    )}
                   </div>
                   <div className="flex gap-2">
                     <RetroButton
@@ -248,7 +256,7 @@ export default function GoogleSyncModal({ isOpen, onClose, onRefresh }) {
                       disabled={isSyncing}
                       onClick={() => handleResolveConflict(c.id, 'keep_kairo')}
                     >
-                      Keep KAIRO
+                      {c.conflict_payload?.deletedRemotely ? 'Keep & Re-create' : 'Keep KAIRO'}
                     </RetroButton>
                     <RetroButton
                       size="xs"
@@ -256,7 +264,7 @@ export default function GoogleSyncModal({ isOpen, onClose, onRefresh }) {
                       disabled={isSyncing}
                       onClick={() => handleResolveConflict(c.id, 'keep_google')}
                     >
-                      Keep Google
+                      {c.conflict_payload?.deletedRemotely ? 'Accept Delete' : 'Keep Google'}
                     </RetroButton>
                   </div>
                 </div>

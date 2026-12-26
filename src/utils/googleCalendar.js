@@ -79,6 +79,13 @@ class GoogleCalendarManager {
     this.clientId = GOOGLE_CLIENT_ID || '';
     this.apiKey = GOOGLE_API_KEY || '';
     this.enabled = true;
+    this.wasConnectedBeforeOffline = false;
+    this.realtimeChannel = null;
+    this.realtimeUserId = null;
+    this.realtimeDebounceTimer = null;
+    this.pollIntervalId = null;
+    this.syncInFlight = false;
+    this.lastPollAt = 0;
     this.events = generateSampleGoogleEvents();
     this.syncState = {
       status: 'disconnected', // 'connected' | 'reconnect_required' | 'disconnected' | 'error'
@@ -101,12 +108,15 @@ class GoogleCalendarManager {
       if (pref) {
         const parsed = JSON.parse(pref);
         this.enabled = parsed.enabled !== false;
+        this.wasConnectedBeforeOffline = Boolean(parsed.wasConnected);
       }
     } catch {}
 
     if (supabase?.auth) {
       supabase.auth.onAuthStateChange((event, session) => {
         if (event === 'SIGNED_OUT' || !session?.user?.id) {
+          this.unsubscribeRealtime();
+          this.wasConnectedBeforeOffline = false;
           this.events = generateSampleGoogleEvents();
           this.syncState = {
             status: 'disconnected',
@@ -120,6 +130,7 @@ class GoogleCalendarManager {
           };
           this.notify();
         } else {
+          this.subscribeRealtime(session.user.id);
           setTimeout(() => this.refreshFromServer(), 50);
         }
       });
@@ -127,11 +138,86 @@ class GoogleCalendarManager {
       this.refreshFromServer();
 
       window.addEventListener('online', () => {
-        if (this.syncState.status === 'connected') {
+        if (this.syncState.status === 'connected' || this.wasConnectedBeforeOffline) {
           this.syncNow().catch(() => {});
         }
       });
+
+      if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', () => {
+          if (
+            document.visibilityState === 'visible' &&
+            this.syncState.status === 'connected' &&
+            Date.now() - this.lastPollAt > 20_000
+          ) {
+            this.syncNow().catch(() => {});
+          }
+        });
+      }
+
+      this.pollIntervalId = window.setInterval(() => {
+        if (
+          this.syncState.status === 'connected' &&
+          !this.syncInFlight &&
+          (typeof document === 'undefined' || document.visibilityState === 'visible')
+        ) {
+          this.syncNow().catch(() => {});
+        }
+      }, 45_000);
     }
+  }
+
+  subscribeRealtime(userId) {
+    if (!supabase?.channel || !userId) return;
+    if (this.realtimeUserId === userId && this.realtimeChannel) return;
+    this.unsubscribeRealtime();
+
+    const triggerRefresh = (alsoRefreshTasks = false) => {
+      if (this.realtimeDebounceTimer) clearTimeout(this.realtimeDebounceTimer);
+      this.realtimeDebounceTimer = setTimeout(async () => {
+        await this.refreshFromServer();
+        if (alsoRefreshTasks) {
+          await storage.syncFromCloud?.();
+        }
+      }, 300);
+    };
+
+    try {
+      const ch = supabase
+        .channel(`gcal-live-${userId}`)
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'google_calendar_events', filter: `user_id=eq.${userId}` },
+          () => triggerRefresh(false)
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'google_calendar_sync_links', filter: `user_id=eq.${userId}` },
+          () => triggerRefresh(true)
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'tasks', filter: `user_id=eq.${userId}` },
+          () => triggerRefresh(true)
+        )
+        .subscribe();
+      this.realtimeChannel = ch;
+      this.realtimeUserId = userId;
+    } catch {}
+  }
+
+  unsubscribeRealtime() {
+    if (this.realtimeDebounceTimer) {
+      clearTimeout(this.realtimeDebounceTimer);
+      this.realtimeDebounceTimer = null;
+    }
+    if (this.realtimeChannel && supabase?.removeChannel) {
+      try {
+        supabase.removeChannel(this.realtimeChannel);
+      } catch {}
+    }
+    this.realtimeChannel = null;
+    this.realtimeUserId = null;
   }
 
   subscribe(callback) {
@@ -207,10 +293,20 @@ class GoogleCalendarManager {
   }
 
   queueClientOutboxItem(userId, op, task) {
-    const existing = this.readClientOutbox(userId).filter((i) => i.task?.id !== task.id);
-    existing.push({ op, task, queuedAt: Date.now() });
+    const incomingRev = Number(task?.sync_revision || Date.now());
+    const prev = this.readClientOutbox(userId);
+    const existingItem = prev.find((i) => i.task?.id === task.id);
+    if (op === 'upsert' && existingItem?.op === 'delete') {
+      // Never let a queued upsert overtake a pending delete for the same task
+      return;
+    }
+    if (op === 'upsert' && existingItem?.op === 'upsert' && Number(existingItem.revision || 0) > incomingRev) {
+      return;
+    }
+    const existing = prev.filter((i) => i.task?.id !== task.id);
+    existing.push({ op, task, revision: incomingRev, queuedAt: Date.now() });
     this.writeClientOutbox(userId, existing);
-    this.syncState.pendingOutboxCount = existing.length;
+    this.syncState.pendingOutboxCount = Math.max(this.syncState.pendingOutboxCount || 0, existing.length);
     this.notify();
   }
 
@@ -222,6 +318,10 @@ class GoogleCalendarManager {
       return null;
     }
 
+    if (storage.currentUserId) {
+      this.subscribeRealtime(storage.currentUserId);
+    }
+
     try {
       const res = await fetch('/api/google-calendar?action=status', {
         method: 'GET',
@@ -231,6 +331,15 @@ class GoogleCalendarManager {
       if (!res.ok || !data) return null;
 
       const conn = data.connection || { status: 'disconnected' };
+      const isActive = conn.status === 'connected' || conn.status === 'reconnect_required';
+      this.wasConnectedBeforeOffline = isActive;
+      try {
+        localStorage.setItem(
+          GCAL_PREF_KEY,
+          JSON.stringify({ enabled: this.enabled, wasConnected: isActive })
+        );
+      } catch {}
+
       const clientQueued = this.readClientOutbox(storage.currentUserId).length;
       this.syncState = {
         status: conn.status || 'disconnected',
@@ -242,10 +351,7 @@ class GoogleCalendarManager {
         serverConfigured: Boolean(data.serverConfigured),
         lastError: conn.last_error || null,
       };
-      this.events =
-        conn.status === 'connected' || conn.status === 'reconnect_required'
-          ? (data.events || []).map(mapServerEvent)
-          : [];
+      this.events = isActive ? (data.events || []).map(mapServerEvent) : [];
       this.notify();
       return this.syncState;
     } catch {
@@ -270,59 +376,79 @@ class GoogleCalendarManager {
   }
 
   async syncNow() {
-    const { user, accessToken } = await requireAuthenticatedUser(supabase, 'sync Google Calendar');
-    const tz =
-      typeof Intl !== 'undefined'
-        ? Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
-        : 'UTC';
+    if (this.syncInFlight) return { skipped: true };
+    this.syncInFlight = true;
+    this.lastPollAt = Date.now();
+    try {
+      const { user, accessToken } = await requireAuthenticatedUser(supabase, 'sync Google Calendar');
+      const tz =
+        typeof Intl !== 'undefined'
+          ? Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+          : 'UTC';
 
-    // Flush any offline client queue first
-    const clientQueue = this.readClientOutbox(user.id);
-    if (clientQueue.length > 0) {
-      const remaining = [];
-      for (const item of clientQueue) {
-        try {
-          const actionName = item.op === 'delete' ? 'delete_task' : 'push_task';
-          const r = await fetch(`/api/google-calendar?action=${actionName}`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${accessToken}`,
-            },
-            body: JSON.stringify({ task: item.task, timeZone: tz }),
-          });
-          if (!r.ok && r.status !== 202) remaining.push(item);
-        } catch {
-          remaining.push(item);
+      // Flush any offline client queue first in queued order
+      const clientQueue = this.readClientOutbox(user.id);
+      if (clientQueue.length > 0) {
+        const remaining = [];
+        for (const item of clientQueue) {
+          try {
+            const actionName = item.op === 'delete' ? 'delete_task' : 'push_task';
+            const r = await fetch(`/api/google-calendar?action=${actionName}`, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${accessToken}`,
+              },
+              body: JSON.stringify({ task: item.task, timeZone: tz }),
+            });
+            // Remove from local outbox once server accepts (200) or durably stores in DB outbox (202), or permanent client error (400/403/404)
+            if (!r.ok && r.status !== 202 && r.status >= 500) {
+              remaining.push(item);
+            }
+          } catch {
+            remaining.push(item);
+          }
         }
+        this.writeClientOutbox(user.id, remaining);
       }
-      this.writeClientOutbox(user.id, remaining);
-    }
 
-    const res = await fetch('/api/google-calendar?action=sync_now', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${accessToken}`,
-      },
-      body: JSON.stringify({ timeZone: tz }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      if (data.code === 'RECONNECT_REQUIRED') {
-        this.syncState = { ...this.syncState, status: 'reconnect_required', lastError: data.error };
-        this.notify();
+      const res = await fetch('/api/google-calendar?action=sync_now', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({ timeZone: tz }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        if (data.code === 'RECONNECT_REQUIRED') {
+          this.syncState = { ...this.syncState, status: 'reconnect_required', lastError: data.error };
+          this.notify();
+        }
+        throw new Error(data.error || `Sync failed (${res.status})`);
       }
-      throw new Error(data.error || `Sync failed (${res.status})`);
-    }
 
-    await Promise.all([this.refreshFromServer(), storage.syncFromCloud?.()]);
-    return data;
+      await Promise.all([this.refreshFromServer(), storage.syncFromCloud?.()]);
+      return data;
+    } finally {
+      this.syncInFlight = false;
+    }
   }
 
-  async pushTaskChange(task) {
-    if (!task?.id || !task.sync_to_google) return { skipped: true };
-    if (this.syncState.status !== 'connected') return { skipped: true };
+  canQueueOrPush() {
+    return (
+      this.syncState.status === 'connected' ||
+      this.syncState.status === 'reconnect_required' ||
+      this.syncState.status === 'error' ||
+      this.wasConnectedBeforeOffline
+    );
+  }
+
+  async pushTaskChange(task, { forceSyncCheck = false } = {}) {
+    if (!task?.id) return { skipped: true };
+    if (!task.sync_to_google && !forceSyncCheck) return { skipped: true };
+    if (!this.canQueueOrPush()) return { skipped: true };
     const token = await getAccessToken(supabase);
     const userId = storage.currentUserId;
     if (!token || !userId) return { skipped: true };
@@ -342,10 +468,21 @@ class GoogleCalendarManager {
         body: JSON.stringify({ task, timeZone: tz }),
       });
       const data = await res.json().catch(() => ({}));
-      if (res.status === 401 && data.code === 'RECONNECT_REQUIRED') {
-        this.syncState = { ...this.syncState, status: 'reconnect_required', lastError: data.error };
-        this.queueClientOutboxItem(userId, 'upsert', task);
-        return { queued: true, reconnectRequired: true };
+      if (res.status === 202 || (res.status === 401 && data.code === 'RECONNECT_REQUIRED')) {
+        if (data.reconnectRequired || data.code === 'RECONNECT_REQUIRED') {
+          this.syncState = { ...this.syncState, status: 'reconnect_required', lastError: data.error };
+        }
+        if (res.status !== 202) {
+          this.queueClientOutboxItem(userId, 'upsert', task);
+        }
+        await this.refreshFromServer();
+        return { queued: true, ...data };
+      }
+      if (!res.ok) {
+        if (res.status >= 500 || res.status === 429) {
+          this.queueClientOutboxItem(userId, 'upsert', task);
+        }
+        return { queued: res.status >= 500, error: data.error };
       }
       await this.refreshFromServer();
       return data;
@@ -355,10 +492,67 @@ class GoogleCalendarManager {
     }
   }
 
-  async deleteTaskFromGoogle(taskOrId) {
-    if (this.syncState.status !== 'connected') return { skipped: true };
-    const task = typeof taskOrId === 'object' ? taskOrId : { id: taskOrId };
-    if (!task?.id) return { skipped: true };
+  async pushTaskChangesBulk(tasks = [], opts = {}) {
+    const valid = (tasks || []).filter((t) => t && t.id && (t.sync_to_google || opts.forceSyncCheck));
+    if (valid.length === 0 || !this.canQueueOrPush()) return { skipped: true };
+    const token = await getAccessToken(supabase);
+    const userId = storage.currentUserId;
+    if (!token || !userId) return { skipped: true };
+    const tz =
+      typeof Intl !== 'undefined'
+        ? Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+        : 'UTC';
+
+    try {
+      const res = await fetch('/api/google-calendar?action=push_tasks', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ tasks: valid, timeZone: tz }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok && res.status !== 202) {
+        valid.forEach((t) => this.queueClientOutboxItem(userId, 'upsert', t));
+      }
+      await this.refreshFromServer();
+      return data;
+    } catch {
+      valid.forEach((t) => this.queueClientOutboxItem(userId, 'upsert', t));
+      return { queued: true };
+    }
+  }
+
+  async queuePreDelete(taskIds = []) {
+    const ids = (Array.isArray(taskIds) ? taskIds : [taskIds]).filter(Boolean);
+    if (ids.length === 0 || !this.canQueueOrPush()) return { queued: 0, links: [] };
+    const token = await getAccessToken(supabase);
+    if (!token || !storage.currentUserId) return { queued: 0, links: [] };
+
+    try {
+      const res = await fetch('/api/google-calendar?action=queue_delete', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ taskIds: ids }),
+      });
+      const data = await res.json().catch(() => null);
+      return res.ok && data ? data : { queued: 0, links: [] };
+    } catch {
+      return { queued: 0, links: [] };
+    }
+  }
+
+  async deleteTasksFromGoogle(tasksOrIds = []) {
+    if (!this.canQueueOrPush()) return { skipped: true };
+    const items = (Array.isArray(tasksOrIds) ? tasksOrIds : [tasksOrIds])
+      .map((x) => (typeof x === 'object' ? x : { id: x }))
+      .filter((x) => x && x.id);
+    if (items.length === 0) return { skipped: true };
+
     const token = await getAccessToken(supabase);
     const userId = storage.currentUserId;
     if (!token || !userId) return { skipped: true };
@@ -370,14 +564,22 @@ class GoogleCalendarManager {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ task }),
+        body: JSON.stringify(items.length === 1 ? { task: items[0] } : { tasks: items }),
       });
+      const data = await res.json().catch(() => ({ ok: true }));
+      if (!res.ok && res.status !== 202 && (res.status >= 500 || res.status === 401)) {
+        items.forEach((t) => this.queueClientOutboxItem(userId, 'delete', t));
+      }
       await this.refreshFromServer();
-      return await res.json().catch(() => ({ ok: true }));
+      return data;
     } catch {
-      this.queueClientOutboxItem(userId, 'delete', task);
+      items.forEach((t) => this.queueClientOutboxItem(userId, 'delete', t));
       return { queued: true };
     }
+  }
+
+  async deleteTaskFromGoogle(taskOrId) {
+    return this.deleteTasksFromGoogle(taskOrId ? [taskOrId] : []);
   }
 
   async resolveConflict(linkId, resolution) {

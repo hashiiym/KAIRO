@@ -338,9 +338,13 @@ export default function TaskModal({
               priority,
               tag,
               reminder,
+              syncToGoogle: Boolean(syncToGoogle),
             },
           },
-          occurrences: finalRecOccurrences,
+          occurrences: finalRecOccurrences.map((occ) => ({
+            ...occ,
+            sync_to_google: Boolean(syncToGoogle),
+          })),
         });
         sound.playComplete();
         onClose();
@@ -376,9 +380,13 @@ export default function TaskModal({
               priority,
               tag: tag === 'WORK' ? 'PLAN' : tag,
               reminder,
+              syncToGoogle: Boolean(syncToGoogle),
             },
           },
-          occurrences: finalSeqItems,
+          occurrences: finalSeqItems.map((occ) => ({
+            ...occ,
+            sync_to_google: Boolean(syncToGoogle),
+          })),
         });
         sound.playComplete();
         onClose();
@@ -575,7 +583,7 @@ export default function TaskModal({
             </div>
           )}
 
-          {/* MODE 1: Single Task Notes & Google Sync Toggle */}
+          {/* MODE 1: Single Task Notes */}
           {mode === 'single' && (
             <div className="space-y-2.5">
               <div>
@@ -588,23 +596,6 @@ export default function TaskModal({
                   className="w-full border border-[var(--kairo-border-strong)] rounded-[var(--kairo-radius)] p-2 text-base md:text-xs bg-[var(--kairo-elevated)] text-[var(--kairo-fg)]"
                 />
               </div>
-
-              <label className="flex items-center gap-2 text-[11px] cursor-pointer select-none border border-[var(--kairo-border-subtle)] bg-[var(--kairo-elevated)] px-2.5 py-2 rounded-[var(--kairo-radius)]">
-                <input
-                  type="checkbox"
-                  checked={syncToGoogle}
-                  onChange={(e) => setSyncToGoogle(e.target.checked)}
-                  className="accent-[#F3701E]"
-                />
-                <span>
-                  Sync to Google Calendar (two-way)
-                  {!isGoogleConnected && (
-                    <span className="text-[10px] text-[var(--kairo-muted)] ml-1">
-                      (connect in Calendar → Google Sync)
-                    </span>
-                  )}
-                </span>
-              </label>
             </div>
           )}
 
@@ -1022,6 +1013,23 @@ export default function TaskModal({
               )}
             </div>
           )}
+
+          <label className="flex items-center gap-2 text-[11px] cursor-pointer select-none border border-[var(--kairo-border-subtle)] bg-[var(--kairo-elevated)] px-2.5 py-2 rounded-[var(--kairo-radius)]">
+            <input
+              type="checkbox"
+              checked={syncToGoogle}
+              onChange={(e) => setSyncToGoogle(e.target.checked)}
+              className="accent-[#F3701E]"
+            />
+            <span>
+              Sync {mode === 'single' ? 'to Google Calendar' : 'all occurrences to Google Calendar'} (two-way)
+              {!isGoogleConnected && (
+                <span className="text-[10px] text-[var(--kairo-muted)] ml-1">
+                  (connect in Calendar → Google Sync)
+                </span>
+              )}
+            </span>
+          </label>
 
           {saveError && (
             <p

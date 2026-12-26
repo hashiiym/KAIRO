@@ -305,6 +305,7 @@ export class StorageManager {
       reminder: t.reminder || '15m',
       completed: Boolean(t.completed),
       sync_to_google: Boolean(t.sync_to_google),
+      sync_revision: Number(t.sync_revision || 1),
       createdAt: t.createdAt || (Date.now() + idx),
       ...(t.series_id ? { series_id: t.series_id } : {}),
       ...(t.sequence_order !== undefined && t.sequence_order !== null
@@ -321,8 +322,8 @@ export class StorageManager {
     this.taskRevision++;
     if (this.supabase && userId) {
       let { data, error } = await this.supabase.from('tasks').insert(formatted).select('*');
-      if (error && /sync_to_google/i.test(error.message || '')) {
-        const legacyFormatted = formatted.map(({ sync_to_google: _s, ...rest }) => rest);
+      if (error && /sync_to_google|sync_revision/i.test(error.message || '')) {
+        const legacyFormatted = formatted.map(({ sync_to_google: _s, sync_revision: _r, ...rest }) => rest);
         const retry = await this.supabase.from('tasks').insert(legacyFormatted).select('*');
         data = retry.data;
         error = retry.error;
@@ -345,20 +346,28 @@ export class StorageManager {
 
   async updateTask(id, updates) {
     const userId = await this.getTaskWriteUser();
+    const existing = this.getTasks().find((t) => t.id === id);
     const patch = { ...updates };
     if ('tag' in patch) patch.tag = normalizeTag(patch.tag);
     if ('completed' in patch && !('completed_at' in patch)) {
       patch.completed_at = patch.completed ? new Date().toISOString() : null;
+    }
+    if (!('sync_revision' in patch)) {
+      patch.sync_revision = Number(existing?.sync_revision || 0) + 1;
     }
     this.taskRevision++;
     let saved = null;
     if (this.supabase && userId) {
       let { data, error } = await this.supabase.from('tasks')
         .update(patch).eq('id', id).eq('user_id', userId).select('*').single();
-      if (error && /completed_at|scheduling_history/i.test(error.message || '')) {
+      if (error && /completed_at|scheduling_history|sync_revision|sync_to_google/i.test(error.message || '')) {
         const legacyPatch = { ...patch };
         delete legacyPatch.completed_at;
         delete legacyPatch.scheduling_history;
+        delete legacyPatch.sync_revision;
+        if (/sync_to_google/i.test(error.message || '')) {
+          delete legacyPatch.sync_to_google;
+        }
         const retry = await this.supabase.from('tasks')
           .update(legacyPatch).eq('id', id).eq('user_id', userId).select('*').single();
         data = retry.data;
@@ -377,6 +386,14 @@ export class StorageManager {
 
   async deleteTask(id) {
     const userId = await this.getTaskWriteUser('delete tasks');
+    const current = this.getTasks();
+    const victim = current.find((t) => t.id === id);
+    if (victim?.sync_to_google && this.supabase && userId) {
+      try {
+        const { googleCalendar } = await import('./googleCalendar.js');
+        await googleCalendar.queuePreDelete([id]);
+      } catch {}
+    }
     this.taskRevision++;
     if (this.supabase && userId) {
       const { error } = await this.supabase
@@ -387,16 +404,26 @@ export class StorageManager {
       if (error) throw new Error('Failed to delete task: ' + error.message);
     }
     this.taskRevision++;
-    const current = this.getTasks();
-    const updated = current.filter((t) => t.id !== id);
+    const updated = this.getTasks().filter((t) => t.id !== id);
     this.saveTasks(updated);
   }
 
   async clearCompleted() {
     const userId = await this.getTaskWriteUser('clear completed tasks');
     const current = this.getTasks();
-    const completedIds = current.filter((t) => t.completed).map((t) => t.id);
+    const completedTasks = current.filter((t) => t.completed);
+    const completedIds = completedTasks.map((t) => t.id);
     if (completedIds.length === 0) return;
+
+    const syncedVictims = completedTasks.filter((t) => t.sync_to_google);
+    let googleCalendarMod = null;
+    if (syncedVictims.length > 0 && this.supabase && userId) {
+      try {
+        const mod = await import('./googleCalendar.js');
+        googleCalendarMod = mod.googleCalendar;
+        await googleCalendarMod.queuePreDelete(syncedVictims.map((t) => t.id));
+      } catch {}
+    }
 
     this.taskRevision++;
     if (this.supabase && userId) {
@@ -410,6 +437,10 @@ export class StorageManager {
     this.taskRevision++;
     const updated = current.filter((t) => !t.completed);
     this.saveTasks(updated);
+
+    if (syncedVictims.length > 0 && googleCalendarMod) {
+      googleCalendarMod.deleteTasksFromGoogle(syncedVictims).catch(() => {});
+    }
   }
 
   resetToDemo() {

@@ -11,8 +11,11 @@ import {
   verifyWebhookChannelToken,
 } from '../api/google-calendar/_crypto.js';
 import {
+  assertDbOk,
   buildGoogleEventFromTask,
+  computeStableGoogleEventId,
   ensureValidAccessToken,
+  flushPendingOutbox,
   pushSingleTaskToGoogle,
   runIncrementalGooglePull,
 } from '../api/google-calendar/_sync.js';
@@ -25,7 +28,7 @@ const TEST_ENV = {
   APP_BASE_URL: 'https://openkairo.vercel.app',
 };
 
-function makeStatefulSupabase(initialTables = {}) {
+function makeStatefulSupabase(initialTables = {}, options = {}) {
   const tables = structuredClone({
     google_calendar_connections: [],
     google_calendar_sync_links: [],
@@ -44,16 +47,20 @@ function makeStatefulSupabase(initialTables = {}) {
     let headOnly = false;
     let limitCount = null;
 
-    const applyFilters = (rows) =>
-      rows.filter((r) =>
-        filters.every(([op, col, val]) => {
-          if (op === 'eq') return r[col] === val;
-          if (op === 'lte') return String(r[col] || '') <= String(val);
-          return true;
-        })
-      );
+    const matchRow = (r) =>
+      filters.every(([op, col, val]) => {
+        if (op === 'eq') return r[col] === val;
+        if (op === 'in') return Array.isArray(val) && val.includes(r[col]);
+        if (op === 'lte') return String(r[col] || '') <= String(val);
+        return true;
+      });
+
+    const applyFilters = (rows) => rows.filter(matchRow);
 
     const exec = async () => {
+      if (options.failTable === name && (!options.failOp || options.failOp === operation)) {
+        return { data: null, error: { message: `Simulated DB error on ${name}.${operation}` } };
+      }
       const rows = tables[name] || (tables[name] = []);
       if (operation === 'insert') {
         const list = (Array.isArray(payload) ? payload : [payload]).map((r) => ({
@@ -87,13 +94,7 @@ function makeStatefulSupabase(initialTables = {}) {
         return { data: singleMode ? matching[0] || null : matching, error: null };
       }
       if (operation === 'delete') {
-        const remaining = rows.filter(
-          (r) =>
-            !filters.every(([op, col, val]) => {
-              if (op === 'eq') return r[col] === val;
-              return true;
-            })
-        );
+        const remaining = rows.filter((r) => !matchRow(r));
         tables[name] = remaining;
         return { data: [], error: null };
       }
@@ -133,6 +134,10 @@ function makeStatefulSupabase(initialTables = {}) {
       },
       eq(col, val) {
         filters.push(['eq', col, val]);
+        return q;
+      },
+      in(col, vals) {
+        filters.push(['in', col, vals]);
         return q;
       },
       lte(col, val) {
@@ -466,6 +471,17 @@ test('Incremental pull handles Google edits, cancellations, 410 full resync, and
 
 test('Push failure queues persistent retry outbox and signed webhook + cron endpoints enforce auth', async () => {
   const db = makeStatefulSupabase({
+    tasks: [
+      {
+        id: 't-retry',
+        user_id: 'u-1',
+        title: 'Offline Task',
+        date: '2026-12-28',
+        time: '09:00',
+        sync_to_google: true,
+        sync_revision: 1,
+      },
+    ],
     google_calendar_connections: [
       {
         user_id: 'u-1',
@@ -565,4 +581,362 @@ test('buildGoogleEventFromTask formats timed & all-day tasks cleanly', () => {
   const allDay = buildGoogleEventFromTask({ id: '2', title: 'Exam', date: '2026-12-28' });
   assert.equal(allDay.start.date, '2026-12-28');
   assert.equal(allDay.end.date, '2026-12-29');
+});
+
+test('Pre-delete queue preserves Google event IDs across local deletion and only removes link after Google HTTP 204', async () => {
+  const db = makeStatefulSupabase({
+    tasks: [
+      { id: 't-del-1', user_id: 'u-1', title: 'Synced 1', date: '2026-12-28', sync_to_google: true, sync_revision: 2 },
+      { id: 't-del-2', user_id: 'u-1', title: 'Synced 2', date: '2026-12-29', sync_to_google: true, sync_revision: 2 },
+    ],
+    google_calendar_connections: [
+      {
+        user_id: 'u-1',
+        calendar_id: 'primary',
+        encrypted_refresh_token: encryptSecretToken('ref-1', TEST_ENV),
+        encrypted_access_token: encryptSecretToken('acc-1', TEST_ENV),
+        access_token_expires_at: new Date(Date.now() + 3600_000).toISOString(),
+        status: 'connected',
+      },
+    ],
+    google_calendar_sync_links: [
+      { id: 'lnk-1', user_id: 'u-1', calendar_id: 'primary', task_id: 't-del-1', google_event_id: 'ge-del-1', is_kairo_managed: true },
+      { id: 'lnk-2', user_id: 'u-1', calendar_id: 'primary', task_id: 't-del-2', google_event_id: 'ge-del-2', is_kairo_managed: true },
+    ],
+    google_calendar_events: [
+      { id: 'e-1', user_id: 'u-1', calendar_id: 'primary', google_event_id: 'ge-del-1', title: 'Synced 1' },
+      { id: 'e-2', user_id: 'u-1', calendar_id: 'primary', google_event_id: 'ge-del-2', title: 'Synced 2' },
+    ],
+  });
+
+  // 1. Pre-delete queue runs before local SQL delete
+  const resQueue = makeRes();
+  await handler(
+    { method: 'POST', query: { action: 'queue_delete' }, headers: {}, body: { taskIds: ['t-del-1', 't-del-2'] } },
+    resQueue,
+    { env: TEST_ENV, adminClient: db, resolveUserFn: async () => ({ id: 'u-1' }) }
+  );
+  assert.equal(resQueue.statusCode, 200);
+  assert.equal(resQueue.body.queued, 2);
+  assert.equal(db.tables.google_calendar_sync_links[0].sync_status, 'pending_delete');
+
+  // 2. Simulate Postgres ON DELETE SET NULL setting task_id = null on links and removing local tasks
+  db.tables.tasks = [];
+  db.tables.google_calendar_sync_links.forEach((l) => {
+    l.task_id = null;
+  });
+
+  // 3. Google API temporary 503 failure -> MUST NOT delete sync links yet; keeps outbox items!
+  const resFailDel = makeRes();
+  await handler(
+    { method: 'POST', query: { action: 'delete_task' }, headers: {}, body: { taskIds: ['t-del-1', 't-del-2'] } },
+    resFailDel,
+    {
+      env: TEST_ENV,
+      adminClient: db,
+      resolveUserFn: async () => ({ id: 'u-1' }),
+      fetchFn: async () => ({ ok: false, status: 503, json: async () => ({ error: { message: 'Backend down' } }) }),
+    }
+  );
+  assert.equal(resFailDel.statusCode, 202);
+  assert.equal(db.tables.google_calendar_sync_links.length, 2);
+  assert.equal(db.tables.google_calendar_outbox.length, 2);
+
+  // 4. Outbox flush once Google returns 204 deletes both Google events and cleans up links/events
+  db.tables.google_calendar_outbox.forEach((o) => {
+    o.next_retry_at = new Date(Date.now() - 1000).toISOString();
+  });
+  const deletedUrls = [];
+  const flushRes = await flushPendingOutbox({
+    userId: 'u-1',
+    accessToken: 'acc-1',
+    adminClient: db,
+    fetchFn: async (url, init) => {
+      if (init.method === 'DELETE') deletedUrls.push(url);
+      return { ok: true, status: 204, json: async () => null };
+    },
+  });
+  assert.equal(flushRes.flushed, 2);
+  assert.equal(deletedUrls.length, 2);
+  assert.ok(deletedUrls.some((u) => u.includes('ge-del-1')));
+  assert.ok(deletedUrls.some((u) => u.includes('ge-del-2')));
+  assert.equal(db.tables.google_calendar_sync_links.length, 0);
+  assert.equal(db.tables.google_calendar_events.length, 0);
+});
+
+test('Deterministic event ID + 409 recovery prevents duplicates, and stale revisions are skipped safely', async () => {
+  const db = makeStatefulSupabase({
+    tasks: [
+      { id: 'task-idem-1', user_id: 'u-1', title: 'Latest Local Edit', date: '2026-12-28', time: '10:00', sync_to_google: true, sync_revision: 5 },
+    ],
+  });
+  const stableId = computeStableGoogleEventId('u-1', 'task-idem-1');
+  assert.match(stableId, /^kairo[a-f0-9]{40}$/);
+
+  const calls = [];
+  const pushRes = await pushSingleTaskToGoogle({
+    userId: 'u-1',
+    task: db.tables.tasks[0],
+    operation: 'upsert',
+    taskRevision: 5,
+    accessToken: 'tok-1',
+    adminClient: db,
+    fetchFn: async (url, init) => {
+      calls.push({ method: init.method, url, body: init.body ? JSON.parse(init.body) : null });
+      if (init.method === 'POST') {
+        assert.equal(JSON.parse(init.body).id, stableId);
+        // Simulate concurrent creation already finished on Google -> HTTP 409
+        return { ok: false, status: 409, json: async () => ({ error: { message: 'Requested entity already exists' } }) };
+      }
+      if (init.method === 'GET') {
+        return { ok: true, status: 200, json: async () => ({ id: stableId, etag: '"etag_existing"' }) };
+      }
+      // PUT succeeds without duplicate
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          id: stableId,
+          etag: '"etag_5"',
+          summary: 'Latest Local Edit',
+          start: { dateTime: '2026-12-28T10:00:00Z' },
+          end: { dateTime: '2026-12-28T11:00:00Z' },
+        }),
+      };
+    },
+  });
+  assert.equal(pushRes.googleEventId, stableId);
+  assert.equal(calls.map((c) => c.method).join(','), 'POST,GET,PUT');
+  assert.equal(db.tables.google_calendar_sync_links.length, 1);
+
+  // Stale retry with older revision=2 MUST be ignored cleanly
+  const staleRes = await pushSingleTaskToGoogle({
+    userId: 'u-1',
+    task: { ...db.tables.tasks[0], title: 'Stale Old Title', sync_revision: 2 },
+    taskRevision: 2,
+    operation: 'upsert',
+    accessToken: 'tok-1',
+    adminClient: db,
+    fetchFn: async () => {
+      throw new Error('Stale retry should never hit Google API');
+    },
+  });
+  assert.equal(staleRes.skippedStale, true);
+  assert.equal(db.tables.google_calendar_sync_links[0].last_synced_title, 'Latest Local Edit');
+});
+
+test('Backend enforces task ownership, opt-in flag, cross-account cleanup, cleared fields & remote delete conflicts', async () => {
+  const db = makeStatefulSupabase({
+    tasks: [
+      { id: 't-other', user_id: 'u-2', title: 'Secret Task', date: '2026-12-28', sync_to_google: true },
+      { id: 't-optout', user_id: 'u-1', title: 'Private Task', date: '2026-12-28', sync_to_google: false },
+      {
+        id: 't-rem-del',
+        user_id: 'u-1',
+        title: 'Locally Updated Before Remote Delete',
+        date: '2026-12-30',
+        time: '15:00',
+        notes: 'Keep me',
+        sync_to_google: true,
+        sync_revision: 3,
+      },
+      {
+        id: 't-clear',
+        user_id: 'u-1',
+        title: 'Cleared Fields Task',
+        date: '2026-12-30',
+        time: '09:00',
+        notes: 'Old notes',
+        sync_to_google: true,
+        sync_revision: 2,
+      },
+    ],
+    google_calendar_connections: [
+      {
+        user_id: 'u-1',
+        google_email: 'old.account@gmail.com',
+        calendar_id: 'primary',
+        encrypted_refresh_token: encryptSecretToken('ref-old', TEST_ENV),
+        encrypted_access_token: encryptSecretToken('acc-old', TEST_ENV),
+        access_token_expires_at: new Date(Date.now() + 3600_000).toISOString(),
+        sync_token: 'old_tok_secret',
+        status: 'connected',
+      },
+    ],
+    google_calendar_sync_links: [
+      {
+        id: 'lnk-rem-del',
+        user_id: 'u-1',
+        calendar_id: 'primary',
+        task_id: 't-rem-del',
+        google_event_id: 'ge-rem-del',
+        last_synced_title: 'Original Shared Title',
+        last_synced_date: '2026-12-30',
+        last_synced_start_time: '15:00',
+        last_synced_notes: 'Old note',
+      },
+      {
+        id: 'lnk-clear',
+        user_id: 'u-1',
+        calendar_id: 'primary',
+        task_id: 't-clear',
+        google_event_id: 'ge-clear',
+        last_synced_title: 'Cleared Fields Task',
+        last_synced_date: '2026-12-30',
+        last_synced_start_time: '09:00',
+        last_synced_notes: 'Old notes',
+      },
+    ],
+    google_calendar_events: [
+      { id: 'old-evt', user_id: 'u-1', calendar_id: 'primary', google_event_id: 'ge-rem-del', title: 'Old' },
+    ],
+  });
+
+  // 1. Cross-user ownership blocked (403)
+  const resForbidden = makeRes();
+  await handler(
+    { method: 'POST', query: { action: 'push_task' }, headers: {}, body: { task: { id: 't-other' } } },
+    resForbidden,
+    { env: TEST_ENV, adminClient: db, resolveUserFn: async () => ({ id: 'u-1' }) }
+  );
+  assert.equal(resForbidden.statusCode, 403);
+
+  // 2. Non-opted-in task skipped
+  const resSkip = makeRes();
+  await handler(
+    { method: 'POST', query: { action: 'push_task' }, headers: {}, body: { task: { id: 't-optout' } } },
+    resSkip,
+    { env: TEST_ENV, adminClient: db, resolveUserFn: async () => ({ id: 'u-1' }) }
+  );
+  assert.equal(resSkip.statusCode, 200);
+  assert.equal(resSkip.body.result.skipped, true);
+
+  // 3. Remote cancellation with unsynced local changes preserves conflict & cleared Google fields clear KAIRO fields
+  const pullRes = await runIncrementalGooglePull({
+    connection: db.tables.google_calendar_connections[0],
+    accessToken: 'acc-old',
+    adminClient: db,
+    fetchFn: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        nextSyncToken: 'tok_after_clear',
+        items: [
+          { id: 'ge-rem-del', status: 'cancelled' },
+          {
+            id: 'ge-clear',
+            status: 'confirmed',
+            etag: '"e-cleared"',
+            summary: 'Cleared Fields Task',
+            description: '',
+            start: { date: '2026-12-30' },
+            end: { date: '2026-12-31' },
+          },
+        ],
+      }),
+    }),
+  });
+  assert.equal(pullRes.detectedConflicts, 1);
+  assert.equal(db.tables.tasks.find((t) => t.id === 't-rem-del').title, 'Locally Updated Before Remote Delete');
+  const conflictLnk = db.tables.google_calendar_sync_links.find((l) => l.id === 'lnk-rem-del');
+  assert.equal(conflictLnk.sync_status, 'conflict');
+  assert.equal(conflictLnk.conflict_payload.deletedRemotely, true);
+  // Cleared notes & time applied cleanly
+  const clearedTask = db.tables.tasks.find((t) => t.id === 't-clear');
+  assert.equal(clearedTask.notes, '');
+  assert.equal(clearedTask.time, null);
+
+  // 4. Resolve deletedRemotely via keep_kairo -> re-creates Google event cleanly!
+  const resRecreate = makeRes();
+  await handler(
+    {
+      method: 'POST',
+      query: { action: 'resolve_conflict' },
+      headers: {},
+      body: { linkId: 'lnk-rem-del', resolution: 'keep_kairo' },
+    },
+    resRecreate,
+    {
+      env: TEST_ENV,
+      adminClient: db,
+      resolveUserFn: async () => ({ id: 'u-1' }),
+      fetchFn: async () => ({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          id: computeStableGoogleEventId('u-1', 't-rem-del'),
+          etag: '"recreated-etag"',
+          summary: 'Locally Updated Before Remote Delete',
+          start: { dateTime: '2026-12-30T15:00:00Z' },
+          end: { dateTime: '2026-12-30T16:00:00Z' },
+        }),
+      }),
+    }
+  );
+  assert.equal(resRecreate.statusCode, 200);
+  assert.equal(resRecreate.body.resolution, 'keep_kairo');
+
+  // 5. Reconnecting with a DIFFERENT Google email clears old events, links, outbox & sync_token!
+  const state = signOAuthState(
+    { userId: 'u-1', codeVerifier: 'pkce', origin: 'https://openkairo.vercel.app', exp: Date.now() + 60_000 },
+    TEST_ENV
+  );
+  const resSwitch = makeRes();
+  await handler(
+    { method: 'GET', query: { code: 'auth-code-2', state }, headers: {} },
+    resSwitch,
+    {
+      env: TEST_ENV,
+      adminClient: db,
+      fetchFn: async (url) => {
+        if (url.includes('oauth2.googleapis.com/token')) {
+          return { ok: true, status: 200, json: async () => ({ access_token: 'acc-new', refresh_token: 'ref-new', expires_in: 3600 }) };
+        }
+        if (url.includes('/userinfo')) {
+          return { ok: true, status: 200, json: async () => ({ email: 'new.account@gmail.com' }) };
+        }
+        if (url.includes('/events/watch')) {
+          return { ok: true, status: 200, json: async () => ({ resourceId: 'res-new', expiration: String(Date.now() + 3600_000) }) };
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            nextSyncToken: 'new_account_tok',
+            items: [{ id: 'new-acc-evt', status: 'confirmed', summary: 'New Account Meeting', start: { date: '2026-12-31' }, end: { date: '2027-01-01' } }],
+          }),
+        };
+      },
+    }
+  );
+  assert.equal(resSwitch.statusCode, 302);
+  assert.equal(db.tables.google_calendar_connections[0].google_email, 'new.account@gmail.com');
+  assert.equal(db.tables.google_calendar_connections[0].sync_token, 'new_account_tok');
+  assert.equal(db.tables.google_calendar_events.length, 1);
+  assert.equal(db.tables.google_calendar_events[0].google_event_id, 'new-acc-evt');
+  assert.equal(db.tables.google_calendar_sync_links.length, 0);
+});
+
+test('assertDbOk fails loud on database errors instead of reporting silent success', async () => {
+  const failingDb = makeStatefulSupabase(
+    { google_calendar_connections: [{ user_id: 'u-1', status: 'connected', access_token_expires_at: new Date(Date.now() - 5000).toISOString(), encrypted_refresh_token: encryptSecretToken('ref', TEST_ENV) }] },
+    { failTable: 'google_calendar_events', failOp: 'upsert' }
+  );
+  assert.throws(() => assertDbOk({ error: { message: 'permission denied' } }, 'Test op'), /permission denied/);
+
+  await assert.rejects(
+    () =>
+      pushSingleTaskToGoogle({
+        userId: 'u-1',
+        task: { id: 't-db-err', title: 'DB Err', date: '2026-12-28' },
+        accessToken: 'tok',
+        adminClient: failingDb,
+        fetchFn: async () => ({
+          ok: true,
+          status: 200,
+          json: async () => ({ id: 'ge-x', etag: '"e"', summary: 'DB Err', start: { date: '2026-12-28' }, end: { date: '2026-12-29' } }),
+        }),
+      }),
+    /Simulated DB error on google_calendar_events\.upsert/
+  );
 });

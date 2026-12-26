@@ -11,9 +11,34 @@ const GOOGLE_REVOKE_URL = 'https://oauth2.googleapis.com/revoke';
 const GOOGLE_USERINFO_URL = 'https://www.googleapis.com/oauth2/v2/userinfo';
 const GOOGLE_CALENDAR_API_BASE = 'https://www.googleapis.com/calendar/v3';
 
-export function buildGoogleEventFromTask(task, timeZone = 'UTC') {
+export function assertDbOk(res, context = 'Database operation') {
+  if (res?.error) {
+    throw Object.assign(
+      new Error(`${context}: ${res.error.message || JSON.stringify(res.error)}`),
+      { status: 500, code: res.error.code || 'DB_ERROR', cause: res.error }
+    );
+  }
+  return res?.data ?? null;
+}
+
+export function normalizeTaskTime(value) {
+  const s = String(value || '').trim();
+  return /^\d{2}:\d{2}$/.test(s) ? s : null;
+}
+
+export function computeStableGoogleEventId(userId, taskId) {
+  const hashHex = crypto
+    .createHash('sha256')
+    .update(`${String(userId || '')}:${String(taskId || '')}`)
+    .digest('hex')
+    .slice(0, 40);
+  // Google Calendar custom event IDs must use lowercase base32hex ([a-v0-9]) and length 5-1024
+  return `kairo${hashHex}`;
+}
+
+export function buildGoogleEventFromTask(task, timeZone = 'UTC', { stableId = null } = {}) {
   const dateStr = String(task?.date || '').slice(0, 10);
-  const startTime = /^\d{2}:\d{2}$/.test(String(task?.time || '')) ? String(task.time) : null;
+  const startTime = normalizeTaskTime(task?.time);
   const isAllDay = !startTime;
 
   let start;
@@ -42,6 +67,7 @@ export function buildGoogleEventFromTask(task, timeZone = 'UTC') {
   }
 
   return {
+    ...(stableId ? { id: stableId } : {}),
     summary: String(task?.title || 'KAIRO Task').slice(0, 200),
     description: String(task?.notes || '').slice(0, 4000),
     start,
@@ -189,14 +215,17 @@ export async function ensureValidAccessToken({
       ['invalid_grant', 'unauthorized_client'].includes(json.error);
 
     if (adminClient && isRevoked) {
-      await adminClient
-        .from('google_calendar_connections')
-        .update({
-          status: 'reconnect_required',
-          last_error: json.error_description || json.error || 'Google authorization expired or revoked.',
-          updated_at: new Date().toISOString(),
-        })
-        .eq('user_id', connection.user_id);
+      assertDbOk(
+        await adminClient
+          .from('google_calendar_connections')
+          .update({
+            status: 'reconnect_required',
+            last_error: json.error_description || json.error || 'Google authorization expired or revoked.',
+            updated_at: new Date().toISOString(),
+          })
+          .eq('user_id', connection.user_id),
+        'Mark Google connection reconnect_required'
+      );
     }
 
     throw Object.assign(
@@ -221,17 +250,20 @@ export async function ensureValidAccessToken({
     : connection.encrypted_refresh_token;
 
   if (adminClient) {
-    await adminClient
-      .from('google_calendar_connections')
-      .update({
-        encrypted_access_token: encryptedAccess,
-        encrypted_refresh_token: encryptedRefresh,
-        access_token_expires_at: nextExpiresAt,
-        status: 'connected',
-        last_error: null,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('user_id', connection.user_id);
+    assertDbOk(
+      await adminClient
+        .from('google_calendar_connections')
+        .update({
+          encrypted_access_token: encryptedAccess,
+          encrypted_refresh_token: encryptedRefresh,
+          access_token_expires_at: nextExpiresAt,
+          status: 'connected',
+          last_error: null,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('user_id', connection.user_id),
+      'Persist refreshed Google access token'
+    );
   }
 
   return json.access_token;
@@ -241,18 +273,45 @@ export async function pushSingleTaskToGoogle({
   userId,
   task,
   operation = 'upsert',
+  explicitLink = null,
+  taskRevision = null,
   calendarId = 'primary',
   accessToken,
   adminClient,
   fetchFn = fetch,
   timeZone = 'UTC',
 }) {
-  const { data: link } = await adminClient
-    .from('google_calendar_sync_links')
-    .select('*')
-    .eq('user_id', userId)
-    .eq('task_id', task.id)
-    .maybeSingle();
+  let link = null;
+  if (task?.id) {
+    link = assertDbOk(
+      await adminClient
+        .from('google_calendar_sync_links')
+        .select('*')
+        .eq('user_id', userId)
+        .eq('task_id', task.id)
+        .maybeSingle(),
+      'Lookup sync link by task_id'
+    );
+  }
+
+  const fallbackGoogleEventId =
+    link?.google_event_id ||
+    explicitLink?.google_event_id ||
+    task?.google_event_id ||
+    null;
+
+  if (!link && (explicitLink?.google_event_id || task?.google_event_id)) {
+    link = assertDbOk(
+      await adminClient
+        .from('google_calendar_sync_links')
+        .select('*')
+        .eq('user_id', userId)
+        .eq('calendar_id', calendarId)
+        .eq('google_event_id', explicitLink?.google_event_id || task?.google_event_id)
+        .maybeSingle(),
+      'Lookup sync link by google_event_id'
+    );
+  }
 
   const headers = {
     Authorization: `Bearer ${accessToken}`,
@@ -260,21 +319,33 @@ export async function pushSingleTaskToGoogle({
   };
 
   if (operation === 'delete') {
-    if (!link?.google_event_id) {
+    const targetGoogleEventId = link?.google_event_id || fallbackGoogleEventId;
+    if (!targetGoogleEventId) {
       return { ok: true, skipped: true, reason: 'No linked Google event.' };
     }
+    const isKairoManaged = link
+      ? Boolean(link.is_kairo_managed)
+      : explicitLink
+      ? explicitLink.is_kairo_managed !== false
+      : true;
+
     // Safety rule: never delete unrelated non-KAIRO-managed Google events unless explicitly linked & owned
-    if (!link.is_kairo_managed) {
-      await adminClient
-        .from('google_calendar_sync_links')
-        .delete()
-        .eq('id', link.id)
-        .eq('user_id', userId);
+    if (!isKairoManaged) {
+      if (link?.id) {
+        assertDbOk(
+          await adminClient
+            .from('google_calendar_sync_links')
+            .delete()
+            .eq('id', link.id)
+            .eq('user_id', userId),
+          'Unlink external Google event'
+        );
+      }
       return { ok: true, unlinkedOnly: true };
     }
 
     const delRes = await fetchFn(
-      `${GOOGLE_CALENDAR_API_BASE}/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(link.google_event_id)}`,
+      `${GOOGLE_CALENDAR_API_BASE}/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(targetGoogleEventId)}`,
       { method: 'DELETE', headers }
     );
     if (!delRes.ok && delRes.status !== 404 && delRes.status !== 410) {
@@ -284,20 +355,63 @@ export async function pushSingleTaskToGoogle({
       });
     }
 
-    await adminClient
-      .from('google_calendar_events')
-      .delete()
-      .eq('user_id', userId)
-      .eq('google_event_id', link.google_event_id);
-    await adminClient
-      .from('google_calendar_sync_links')
-      .delete()
-      .eq('id', link.id)
-      .eq('user_id', userId);
-    return { ok: true, deletedGoogleEventId: link.google_event_id };
+    assertDbOk(
+      await adminClient
+        .from('google_calendar_events')
+        .delete()
+        .eq('user_id', userId)
+        .eq('google_event_id', targetGoogleEventId),
+      'Delete cached Google event after remote confirm'
+    );
+    if (link?.id) {
+      assertDbOk(
+        await adminClient
+          .from('google_calendar_sync_links')
+          .delete()
+          .eq('id', link.id)
+          .eq('user_id', userId),
+        'Delete sync link after remote confirm'
+      );
+    } else {
+      assertDbOk(
+        await adminClient
+          .from('google_calendar_sync_links')
+          .delete()
+          .eq('user_id', userId)
+          .eq('google_event_id', targetGoogleEventId),
+        'Delete orphaned sync link after remote confirm'
+      );
+    }
+    return { ok: true, deletedGoogleEventId: targetGoogleEventId };
   }
 
-  const eventPayload = buildGoogleEventFromTask(task, timeZone);
+  const incomingRev = taskRevision != null ? Number(taskRevision) : Number(task?.sync_revision || 0) || null;
+  if (incomingRev != null && link?.sync_revision != null && Number(link.sync_revision) > incomingRev) {
+    return {
+      ok: true,
+      skippedStale: true,
+      googleEventId: link.google_event_id,
+      reason: 'Superseded by a newer synced task revision.',
+    };
+  }
+
+  const stableId = !link?.google_event_id && task?.id ? computeStableGoogleEventId(userId, task.id) : null;
+  if (!link && stableId) {
+    link = assertDbOk(
+      await adminClient
+        .from('google_calendar_sync_links')
+        .select('*')
+        .eq('user_id', userId)
+        .eq('calendar_id', calendarId)
+        .eq('google_event_id', stableId)
+        .maybeSingle(),
+      'Lookup sync link by stable Google event ID'
+    );
+  }
+
+  const eventPayload = buildGoogleEventFromTask(task, timeZone, {
+    stableId: link?.google_event_id ? null : stableId,
+  });
   let res;
   if (link?.google_event_id) {
     res = await fetchFn(
@@ -317,37 +431,67 @@ export async function pushSingleTaskToGoogle({
         body: JSON.stringify(eventPayload),
       }
     );
+
+    // Idempotent recovery: if concurrent retry hit HTTP 409 for our deterministic event ID, PUT the existing remote resource
+    if (res.status === 409 && stableId) {
+      const existingRes = await fetchFn(
+        `${GOOGLE_CALENDAR_API_BASE}/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(stableId)}`,
+        { method: 'GET', headers }
+      );
+      const existingEvt = existingRes.ok ? await existingRes.json().catch(() => null) : null;
+      const putPayload = buildGoogleEventFromTask(task, timeZone);
+      const putHeaders = existingEvt?.etag ? { ...headers, 'If-Match': existingEvt.etag } : headers;
+      res = await fetchFn(
+        `${GOOGLE_CALENDAR_API_BASE}/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(stableId)}`,
+        {
+          method: 'PUT',
+          headers: putHeaders,
+          body: JSON.stringify(putPayload),
+        }
+      );
+    }
   }
 
-  if (res.status === 412 && link) {
+  if (res.status === 412 && (link || stableId)) {
+    const conflictEventId = link?.google_event_id || stableId;
     // ETag conflict: Google event was modified remotely since our last sync! Fetch remote version for explicit conflict review
     const remoteRes = await fetchFn(
-      `${GOOGLE_CALENDAR_API_BASE}/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(link.google_event_id)}`,
+      `${GOOGLE_CALENDAR_API_BASE}/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(conflictEventId)}`,
       { headers }
     );
     const remoteEvt = remoteRes.ok ? await remoteRes.json().catch(() => null) : null;
     const parsedRemote = parseGoogleEventToLocal(remoteEvt);
+    const deletedRemotely =
+      remoteRes.status === 404 ||
+      remoteRes.status === 410 ||
+      parsedRemote?.status === 'cancelled';
 
-    await adminClient
-      .from('google_calendar_sync_links')
-      .update({
-        sync_status: 'conflict',
-        conflict_payload: {
-          detectedAt: new Date().toISOString(),
-          kairo: {
-            title: task.title,
-            date: String(task.date || '').slice(0, 10),
-            time: task.time || null,
-            notes: task.notes || '',
-          },
-          google: parsedRemote,
-        },
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', link.id)
-      .eq('user_id', userId);
+    if (link?.id) {
+      assertDbOk(
+        await adminClient
+          .from('google_calendar_sync_links')
+          .update({
+            sync_status: 'conflict',
+            conflict_payload: {
+              detectedAt: new Date().toISOString(),
+              deletedRemotely,
+              kairo: {
+                title: task.title,
+                date: String(task.date || '').slice(0, 10),
+                time: normalizeTaskTime(task.time),
+                notes: task.notes || '',
+              },
+              google: deletedRemotely ? null : parsedRemote,
+            },
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', link.id)
+          .eq('user_id', userId),
+        'Record ETag conflict on sync link'
+      );
+    }
 
-    return { ok: false, conflict: true, googleEventId: link.google_event_id };
+    return { ok: false, conflict: true, deletedRemotely, googleEventId: conflictEventId };
   }
 
   const savedEvt = await res.json().catch(() => null);
@@ -359,55 +503,63 @@ export async function pushSingleTaskToGoogle({
 
   const parsed = parseGoogleEventToLocal(savedEvt);
   const nowIso = new Date().toISOString();
+  const nextSyncRev = Math.max(Number(link?.sync_revision || 0) + 1, incomingRev || 1);
 
-  await adminClient.from('google_calendar_events').upsert(
-    [
-      {
-        user_id: userId,
-        calendar_id: calendarId,
-        google_event_id: parsed.google_event_id,
-        title: parsed.title,
-        event_date: parsed.event_date,
-        start_time: parsed.start_time,
-        end_time: parsed.end_time,
-        description: parsed.description,
-        location: parsed.location,
-        html_link: parsed.html_link,
-        etag: parsed.etag,
-        status: parsed.status,
-        is_kairo_managed: true,
-        google_updated_at: parsed.google_updated_at,
-        updated_at: nowIso,
-      },
-    ],
-    { onConflict: 'user_id,calendar_id,google_event_id' }
+  assertDbOk(
+    await adminClient.from('google_calendar_events').upsert(
+      [
+        {
+          user_id: userId,
+          calendar_id: calendarId,
+          google_event_id: parsed.google_event_id,
+          title: parsed.title,
+          event_date: parsed.event_date,
+          start_time: parsed.start_time,
+          end_time: parsed.end_time,
+          description: parsed.description,
+          location: parsed.location,
+          html_link: parsed.html_link,
+          etag: parsed.etag,
+          status: parsed.status,
+          is_kairo_managed: true,
+          google_updated_at: parsed.google_updated_at,
+          updated_at: nowIso,
+        },
+      ],
+      { onConflict: 'user_id,calendar_id,google_event_id' }
+    ),
+    'Upsert Google Calendar cached event'
   );
 
-  await adminClient.from('google_calendar_sync_links').upsert(
-    [
-      {
-        user_id: userId,
-        calendar_id: calendarId,
-        task_id: task.id,
-        google_event_id: parsed.google_event_id,
-        google_etag: parsed.etag,
-        sync_origin: link?.sync_origin || 'kairo',
-        is_kairo_managed: true,
-        sync_status: 'synced',
-        last_synced_title: task.title,
-        last_synced_date: String(task.date || '').slice(0, 10),
-        last_synced_start_time: task.time || null,
-        last_synced_notes: task.notes || '',
-        kairo_updated_at: nowIso,
-        google_updated_at: parsed.google_updated_at,
-        conflict_payload: null,
-        updated_at: nowIso,
-      },
-    ],
-    { onConflict: 'user_id,calendar_id,google_event_id' }
+  assertDbOk(
+    await adminClient.from('google_calendar_sync_links').upsert(
+      [
+        {
+          user_id: userId,
+          calendar_id: calendarId,
+          task_id: task.id,
+          google_event_id: parsed.google_event_id,
+          google_etag: parsed.etag,
+          sync_origin: link?.sync_origin || 'kairo',
+          is_kairo_managed: true,
+          sync_status: 'synced',
+          sync_revision: nextSyncRev,
+          last_synced_title: task.title,
+          last_synced_date: String(task.date || '').slice(0, 10),
+          last_synced_start_time: normalizeTaskTime(task.time),
+          last_synced_notes: task.notes || '',
+          kairo_updated_at: nowIso,
+          google_updated_at: parsed.google_updated_at,
+          conflict_payload: null,
+          updated_at: nowIso,
+        },
+      ],
+      { onConflict: 'user_id,calendar_id,google_event_id' }
+    ),
+    'Upsert Google Calendar sync link'
   );
 
-  return { ok: true, googleEventId: parsed.google_event_id, etag: parsed.etag };
+  return { ok: true, googleEventId: parsed.google_event_id, etag: parsed.etag, syncRevision: nextSyncRev };
 }
 
 export async function flushPendingOutbox({
@@ -419,26 +571,71 @@ export async function flushPendingOutbox({
   timeZone = 'UTC',
 }) {
   const nowIso = new Date().toISOString();
-  const { data: rows } = await adminClient
-    .from('google_calendar_outbox')
-    .select('*')
-    .eq('user_id', userId)
-    .eq('status', 'pending')
-    .lte('next_retry_at', nowIso)
-    .order('created_at', { ascending: true })
-    .limit(25);
+  const rows = assertDbOk(
+    await adminClient
+      .from('google_calendar_outbox')
+      .select('*')
+      .eq('user_id', userId)
+      .eq('status', 'pending')
+      .lte('next_retry_at', nowIso)
+      .order('created_at', { ascending: true })
+      .limit(25),
+    'Read pending Google Calendar outbox'
+  );
 
   let flushed = 0;
   let conflicts = 0;
   let retried = 0;
+  let skippedStale = 0;
 
   for (const item of rows || []) {
     try {
-      const taskObj = item.payload?.task || { id: item.task_id, ...item.payload };
+      let taskObj = item.payload?.task || { id: item.task_id, ...item.payload };
+      let liveTask = null;
+
+      if (item.operation === 'upsert' && item.task_id) {
+        liveTask = assertDbOk(
+          await adminClient
+            .from('tasks')
+            .select('*')
+            .eq('id', item.task_id)
+            .eq('user_id', userId)
+            .maybeSingle(),
+          'Verify live task before flushing outbox upsert'
+        );
+
+        if (liveTask) {
+          if (liveTask.sync_to_google === false) {
+            assertDbOk(
+              await adminClient.from('google_calendar_outbox').delete().eq('id', item.id),
+              'Remove opt-out outbox item'
+            );
+            skippedStale += 1;
+            continue;
+          }
+          const liveRev = Number(liveTask.sync_revision || 0);
+          const itemRev = Number(item.task_revision || 0);
+          if (liveRev > itemRev) {
+            taskObj = liveTask;
+          }
+        }
+      }
+
+      const explicitLink =
+        item.payload?.link ||
+        (item.google_event_id
+          ? {
+              google_event_id: item.google_event_id,
+              is_kairo_managed: item.payload?.is_kairo_managed !== false,
+            }
+          : null);
+
       const res = await pushSingleTaskToGoogle({
         userId,
         task: taskObj,
         operation: item.operation,
+        explicitLink,
+        taskRevision: Math.max(Number(item.task_revision || 0), Number(liveTask?.sync_revision || 0)) || null,
         calendarId,
         accessToken,
         adminClient,
@@ -446,32 +643,40 @@ export async function flushPendingOutbox({
         timeZone,
       });
 
-      if (res.conflict) {
+      if (res.skippedStale) {
+        skippedStale += 1;
+      } else if (res.conflict) {
         conflicts += 1;
-        await adminClient.from('google_calendar_outbox').delete().eq('id', item.id);
       } else {
         flushed += 1;
-        await adminClient.from('google_calendar_outbox').delete().eq('id', item.id);
       }
+
+      assertDbOk(
+        await adminClient.from('google_calendar_outbox').delete().eq('id', item.id),
+        'Delete completed outbox row'
+      );
     } catch (err) {
       const nextAttempts = (Number(item.attempt_count) || 0) + 1;
       const delaySec = Math.min(1800, 30 * 2 ** Math.min(6, nextAttempts - 1));
       const isPermanent = err?.status === 400 || err?.status === 403 || nextAttempts >= 6;
-      await adminClient
-        .from('google_calendar_outbox')
-        .update({
-          attempt_count: nextAttempts,
-          status: isPermanent ? 'failed_permanent' : 'pending',
-          next_retry_at: new Date(Date.now() + delaySec * 1000).toISOString(),
-          last_error: err?.message || 'Push sync failed.',
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', item.id);
+      assertDbOk(
+        await adminClient
+          .from('google_calendar_outbox')
+          .update({
+            attempt_count: nextAttempts,
+            status: isPermanent ? 'failed_permanent' : 'pending',
+            next_retry_at: new Date(Date.now() + delaySec * 1000).toISOString(),
+            last_error: err?.message || 'Push sync failed.',
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', item.id),
+        'Update failed outbox backoff'
+      );
       retried += 1;
     }
   }
 
-  return { flushed, conflicts, retried };
+  return { flushed, conflicts, retried, skippedStale };
 }
 
 export async function runIncrementalGooglePull({
@@ -553,144 +758,251 @@ export async function runIncrementalGooglePull({
 
     if (parsed.status === 'cancelled') {
       cancelledEvents += 1;
-      await adminClient
-        .from('google_calendar_events')
-        .delete()
-        .eq('user_id', userId)
-        .eq('calendar_id', calendarId)
-        .eq('google_event_id', parsed.google_event_id);
+      assertDbOk(
+        await adminClient
+          .from('google_calendar_events')
+          .delete()
+          .eq('user_id', userId)
+          .eq('calendar_id', calendarId)
+          .eq('google_event_id', parsed.google_event_id),
+        'Delete cancelled Google cached event'
+      );
 
-      const { data: link } = await adminClient
-        .from('google_calendar_sync_links')
-        .select('*')
-        .eq('user_id', userId)
-        .eq('calendar_id', calendarId)
-        .eq('google_event_id', parsed.google_event_id)
-        .maybeSingle();
+      const link = assertDbOk(
+        await adminClient
+          .from('google_calendar_sync_links')
+          .select('*')
+          .eq('user_id', userId)
+          .eq('calendar_id', calendarId)
+          .eq('google_event_id', parsed.google_event_id)
+          .maybeSingle(),
+        'Lookup sync link for cancelled Google event'
+      );
 
       if (link?.task_id) {
-        await adminClient.from('tasks').delete().eq('id', link.task_id).eq('user_id', userId);
+        const localTask = assertDbOk(
+          await adminClient
+            .from('tasks')
+            .select('*')
+            .eq('id', link.task_id)
+            .eq('user_id', userId)
+            .maybeSingle(),
+          'Fetch local task for cancelled Google event'
+        );
+
+        const pendingUpsert = assertDbOk(
+          await adminClient
+            .from('google_calendar_outbox')
+            .select('id')
+            .eq('user_id', userId)
+            .eq('task_id', link.task_id)
+            .eq('operation', 'upsert')
+            .maybeSingle(),
+          'Check pending outbox upsert before remote delete'
+        );
+
+        const localChangedSinceSync =
+          localTask &&
+          link.last_synced_title != null &&
+          (localTask.title !== link.last_synced_title ||
+            String(localTask.date || '').slice(0, 10) !== String(link.last_synced_date || '').slice(0, 10) ||
+            normalizeTaskTime(localTask.time) !== normalizeTaskTime(link.last_synced_start_time) ||
+            String(localTask.notes || '') !== String(link.last_synced_notes ?? ''));
+
+        if (localTask && (localChangedSinceSync || pendingUpsert)) {
+          // Conflict: deleted remotely on Google while KAIRO also has unsynced local edits
+          detectedConflicts += 1;
+          assertDbOk(
+            await adminClient
+              .from('google_calendar_sync_links')
+              .update({
+                sync_status: 'conflict',
+                google_etag: null,
+                google_updated_at: parsed.google_updated_at,
+                conflict_payload: {
+                  detectedAt: nowIso,
+                  deletedRemotely: true,
+                  kairo: {
+                    title: localTask.title,
+                    date: String(localTask.date || '').slice(0, 10),
+                    time: normalizeTaskTime(localTask.time),
+                    notes: localTask.notes || '',
+                  },
+                  google: null,
+                },
+                updated_at: nowIso,
+              })
+              .eq('id', link.id),
+            'Mark remote deletion conflict on sync link'
+          );
+          continue;
+        }
+
+        if (localTask) {
+          assertDbOk(
+            await adminClient.from('tasks').delete().eq('id', link.task_id).eq('user_id', userId),
+            'Delete local task removed on Google Calendar'
+          );
+        }
       }
       if (link?.id) {
-        await adminClient.from('google_calendar_sync_links').delete().eq('id', link.id);
+        assertDbOk(
+          await adminClient.from('google_calendar_sync_links').delete().eq('id', link.id),
+          'Delete sync link for cancelled Google event'
+        );
       }
       continue;
     }
 
     updatedEvents += 1;
-    await adminClient.from('google_calendar_events').upsert(
-      [
-        {
-          user_id: userId,
-          calendar_id: calendarId,
-          google_event_id: parsed.google_event_id,
-          title: parsed.title,
-          event_date: parsed.event_date,
-          start_time: parsed.start_time,
-          end_time: parsed.end_time,
-          description: parsed.description,
-          location: parsed.location,
-          html_link: parsed.html_link,
-          etag: parsed.etag,
-          status: 'confirmed',
-          is_kairo_managed: parsed.is_kairo_managed,
-          google_updated_at: parsed.google_updated_at,
-          updated_at: nowIso,
-        },
-      ],
-      { onConflict: 'user_id,calendar_id,google_event_id' }
+    assertDbOk(
+      await adminClient.from('google_calendar_events').upsert(
+        [
+          {
+            user_id: userId,
+            calendar_id: calendarId,
+            google_event_id: parsed.google_event_id,
+            title: parsed.title,
+            event_date: parsed.event_date,
+            start_time: parsed.start_time,
+            end_time: parsed.end_time,
+            description: parsed.description,
+            location: parsed.location,
+            html_link: parsed.html_link,
+            etag: parsed.etag,
+            status: 'confirmed',
+            is_kairo_managed: parsed.is_kairo_managed,
+            google_updated_at: parsed.google_updated_at,
+            updated_at: nowIso,
+          },
+        ],
+        { onConflict: 'user_id,calendar_id,google_event_id' }
+      ),
+      'Upsert Google Calendar event during pull'
     );
 
-    const { data: link } = await adminClient
-      .from('google_calendar_sync_links')
-      .select('*')
-      .eq('user_id', userId)
-      .eq('calendar_id', calendarId)
-      .eq('google_event_id', parsed.google_event_id)
-      .maybeSingle();
+    const link = assertDbOk(
+      await adminClient
+        .from('google_calendar_sync_links')
+        .select('*')
+        .eq('user_id', userId)
+        .eq('calendar_id', calendarId)
+        .eq('google_event_id', parsed.google_event_id)
+        .maybeSingle(),
+      'Lookup sync link during pull'
+    );
 
     if (link?.task_id) {
-      const { data: localTask } = await adminClient
-        .from('tasks')
-        .select('*')
-        .eq('id', link.task_id)
-        .eq('user_id', userId)
-        .maybeSingle();
+      const localTask = assertDbOk(
+        await adminClient
+          .from('tasks')
+          .select('*')
+          .eq('id', link.task_id)
+          .eq('user_id', userId)
+          .maybeSingle(),
+        'Lookup linked local task during pull'
+      );
 
       if (localTask) {
+        const localTime = normalizeTaskTime(localTask.time);
+        const lastSyncedTime = normalizeTaskTime(link.last_synced_start_time);
+        const parsedTime = normalizeTaskTime(parsed.start_time);
+        const localNotes = String(localTask.notes || '');
+        const lastSyncedNotes = String(link.last_synced_notes ?? '');
+        const parsedNotes = String(parsed.description || '');
+
         const localChangedSinceSync =
-          link.last_synced_title &&
+          link.last_synced_title != null &&
           (localTask.title !== link.last_synced_title ||
-            String(localTask.date || '').slice(0, 10) !== String(link.last_synced_date || '').slice(0, 10));
+            String(localTask.date || '').slice(0, 10) !== String(link.last_synced_date || '').slice(0, 10) ||
+            (link.last_synced_start_time !== undefined && localTime !== lastSyncedTime) ||
+            (link.last_synced_notes !== undefined && localNotes !== lastSyncedNotes));
 
         const googleDiffersFromLocal =
           localTask.title !== parsed.title ||
           String(localTask.date || '').slice(0, 10) !== parsed.event_date ||
-          (parsed.start_time && localTask.time !== parsed.start_time);
+          localTime !== parsedTime ||
+          localNotes !== parsedNotes;
 
         if (localChangedSinceSync && googleDiffersFromLocal) {
           detectedConflicts += 1;
-          await adminClient
-            .from('google_calendar_sync_links')
-            .update({
-              sync_status: 'conflict',
-              google_etag: parsed.etag,
-              google_updated_at: parsed.google_updated_at,
-              conflict_payload: {
-                detectedAt: nowIso,
-                kairo: {
-                  title: localTask.title,
-                  date: String(localTask.date || '').slice(0, 10),
-                  time: localTask.time || null,
-                  notes: localTask.notes || '',
+          assertDbOk(
+            await adminClient
+              .from('google_calendar_sync_links')
+              .update({
+                sync_status: 'conflict',
+                google_etag: parsed.etag,
+                google_updated_at: parsed.google_updated_at,
+                conflict_payload: {
+                  detectedAt: nowIso,
+                  deletedRemotely: false,
+                  kairo: {
+                    title: localTask.title,
+                    date: String(localTask.date || '').slice(0, 10),
+                    time: localTime,
+                    notes: localNotes,
+                  },
+                  google: parsed,
                 },
-                google: parsed,
-              },
-              updated_at: nowIso,
-            })
-            .eq('id', link.id);
+                updated_at: nowIso,
+              })
+              .eq('id', link.id),
+            'Record pull conflict on sync link'
+          );
         } else if (googleDiffersFromLocal) {
           updatedTasks += 1;
-          await adminClient
-            .from('tasks')
-            .update({
-              title: parsed.title,
-              date: parsed.event_date,
-              ...(parsed.start_time ? { time: parsed.start_time } : {}),
-              ...(parsed.description ? { notes: parsed.description } : {}),
-            })
-            .eq('id', localTask.id)
-            .eq('user_id', userId);
+          const nextRev = Number(localTask.sync_revision || link.sync_revision || 1) + 1;
+          assertDbOk(
+            await adminClient
+              .from('tasks')
+              .update({
+                title: parsed.title,
+                date: parsed.event_date,
+                time: parsedTime,
+                notes: parsedNotes,
+                sync_revision: nextRev,
+              })
+              .eq('id', localTask.id)
+              .eq('user_id', userId),
+            'Apply remote Google edit to local task'
+          );
 
-          await adminClient
-            .from('google_calendar_sync_links')
-            .update({
-              google_etag: parsed.etag,
-              sync_status: 'synced',
-              last_synced_title: parsed.title,
-              last_synced_date: parsed.event_date,
-              last_synced_start_time: parsed.start_time || localTask.time || null,
-              last_synced_notes: parsed.description || '',
-              google_updated_at: parsed.google_updated_at,
-              updated_at: nowIso,
-            })
-            .eq('id', link.id);
+          assertDbOk(
+            await adminClient
+              .from('google_calendar_sync_links')
+              .update({
+                google_etag: parsed.etag,
+                sync_status: 'synced',
+                sync_revision: nextRev,
+                last_synced_title: parsed.title,
+                last_synced_date: parsed.event_date,
+                last_synced_start_time: parsedTime,
+                last_synced_notes: parsedNotes,
+                google_updated_at: parsed.google_updated_at,
+                updated_at: nowIso,
+              })
+              .eq('id', link.id),
+            'Update sync link baseline after remote pull'
+          );
         }
       }
     }
   }
 
   if (pullResult.nextSyncToken) {
-    await adminClient
-      .from('google_calendar_connections')
-      .update({
-        sync_token: pullResult.nextSyncToken,
-        last_synced_at: nowIso,
-        status: 'connected',
-        last_error: null,
-        updated_at: nowIso,
-      })
-      .eq('user_id', userId);
+    assertDbOk(
+      await adminClient
+        .from('google_calendar_connections')
+        .update({
+          sync_token: pullResult.nextSyncToken,
+          last_synced_at: nowIso,
+          status: 'connected',
+          last_error: null,
+          updated_at: nowIso,
+        })
+        .eq('user_id', userId),
+      'Save next Google Calendar syncToken'
+    );
   }
 
   return {
@@ -765,16 +1077,19 @@ export async function registerOrRenewWatchChannel({
     ? new Date(Number(data.expiration)).toISOString()
     : new Date(Date.now() + 6 * 86400_000).toISOString();
 
-  await adminClient
-    .from('google_calendar_connections')
-    .update({
-      channel_id: channelId,
-      channel_resource_id: data.resourceId,
-      channel_token: channelToken,
-      channel_expiration: expirationIso,
-      updated_at: new Date().toISOString(),
-    })
-    .eq('user_id', connection.user_id);
+  assertDbOk(
+    await adminClient
+      .from('google_calendar_connections')
+      .update({
+        channel_id: channelId,
+        channel_resource_id: data.resourceId,
+        channel_token: channelToken,
+        channel_expiration: expirationIso,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('user_id', connection.user_id),
+    'Persist Google webhook watch channel'
+  );
 
   return { registered: true, channelId, expirationIso };
 }
@@ -814,20 +1129,32 @@ export async function revokeGoogleConnection({
     } catch {}
   }
 
-  await adminClient
-    .from('google_calendar_connections')
-    .delete()
-    .eq('user_id', connection.user_id);
-  await adminClient
-    .from('google_calendar_outbox')
-    .delete()
-    .eq('user_id', connection.user_id);
-  await adminClient
-    .from('google_calendar_sync_links')
-    .delete()
-    .eq('user_id', connection.user_id);
-  await adminClient
-    .from('google_calendar_events')
-    .delete()
-    .eq('user_id', connection.user_id);
+  assertDbOk(
+    await adminClient
+      .from('google_calendar_connections')
+      .delete()
+      .eq('user_id', connection.user_id),
+    'Delete Google connection row'
+  );
+  assertDbOk(
+    await adminClient
+      .from('google_calendar_outbox')
+      .delete()
+      .eq('user_id', connection.user_id),
+    'Delete Google outbox rows'
+  );
+  assertDbOk(
+    await adminClient
+      .from('google_calendar_sync_links')
+      .delete()
+      .eq('user_id', connection.user_id),
+    'Delete Google sync link rows'
+  );
+  assertDbOk(
+    await adminClient
+      .from('google_calendar_events')
+      .delete()
+      .eq('user_id', connection.user_id),
+    'Delete cached Google events'
+  );
 }
